@@ -2,19 +2,58 @@
 <html lang="pt-BR">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Registro de Entrada e Saída 10°BPM</title>
+<title>Sistema de Controle de Acesso | 10º BPM</title>
 <style>
 [hidden]{display:none!important}
 *{box-sizing:border-box}body{margin:0;background:#f1f4f2;color:#20312b;font:16px system-ui,sans-serif}header{background:#19382e;color:#fff;padding:2rem max(1rem,calc((100vw - 960px)/2))}h1,h2,p{margin:0}header p{margin-top:.45rem;color:#d9e8df}main{max-width:992px;margin:auto;padding:1.5rem 1rem;display:grid;gap:1rem}section{background:#fff;border:1px solid #dce5df;border-radius:14px;padding:1.25rem}h2{font-size:1.2rem;margin-bottom:1rem}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr));gap:1rem}label{display:grid;gap:.35rem;font-weight:600}input{width:100%;min-width:0;font:inherit;border:1px solid #899d92;border-radius:7px;padding:.6rem;color:inherit}button{font:inherit;font-weight:650;padding:.55rem .8rem;border:1px solid #2d6652;background:#fff;color:#204b3b;border-radius:7px;cursor:pointer}button.primary{background:#245742;color:#fff}button:disabled{opacity:.6;cursor:wait}.actions{display:flex;gap:.5rem;flex-wrap:wrap;margin:.8rem 0}small,.muted{color:#52675d}#message{min-height:1.4em;margin-top:.6rem}#message.error{color:#a12927}img,video{object-fit:contain;border-radius:8px;background:#edf2ee;max-width:100%}#photoPreview,#camera{height:140px}ul{list-style:none;padding:0;margin:.5rem 0 0}li{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.75rem;border-top:1px solid #e2eae5;padding:.8rem 0;overflow-wrap:anywhere}li p{margin:.2rem 0}li img{width:60px;height:60px}li img.large{width:min(240px,100%);height:180px}#search{max-width:400px}
+
+.login-page{background:#eef2f7;color:#142342}
+.login-page main{max-width:none;min-height:100vh;min-height:100svh;display:grid;place-items:center;padding:2rem 1.25rem}
+#login{display:grid;grid-template-columns:1.06fr 1fr;width:min(100%,960px);padding:0;overflow:hidden;border:1px solid #d8e0eb;border-radius:22px;box-shadow:0 22px 68px #172f501e}
+.login-brand{background:linear-gradient(145deg,#142b50,#0c1b35 80%);color:#fff;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:3.75rem 2.35rem;min-width:0}
+.login-brand img{display:block;width:clamp(120px,17vw,176px);height:auto;aspect-ratio:1.01;background:none;border-radius:0;filter:drop-shadow(0 8px 14px #07132680)}
+.login-brand p{margin:1.55rem 0 .8rem;color:#f6d36c;font-weight:700;font-size:.75rem;letter-spacing:.13em;text-transform:uppercase}
+.login-brand h1{font-size:clamp(2rem,4vw,3.05rem);line-height:1.07;letter-spacing:-.045em;max-width:10em;text-wrap:balance}
+.login-panel{min-width:0;display:flex;flex-direction:column;justify-content:center;padding:3.5rem clamp(1.5rem,5vw,3.5rem)}
+.login-panel h2{font-size:clamp(1.5rem,3vw,2rem);letter-spacing:-.035em;margin-bottom:.35rem}
+.login-panel > p{color:#4f5f77;font-size:.95rem;line-height:1.45;margin-bottom:1.5rem}
+#loginForm .grid{grid-template-columns:1fr;gap:1rem}
+#loginForm label{color:#233350;font-size:.9rem}
+#loginForm input{background:#f8fafc;color:#142342;border-color:#b8c4d4;border-radius:9px;min-height:46px;padding:.7rem .8rem;font-size:1rem}
+#loginForm .actions{margin:1.3rem 0 0}
+#signIn{width:100%;min-height:46px;background:#173759;border-color:#173759;border-radius:9px}
+#signIn:hover:not(:disabled){background:#102846}
+#loginForm :focus-visible{outline:3px solid #3b75b9;outline-offset:3px}
+#loginMessage{color:#4f5f77;font-size:.88rem;margin-top:.85rem}
+#loginMessage:empty{display:none}
+@media(max-width:680px){
+  .login-page main{padding:1rem}
+  #login{grid-template-columns:1fr;border-radius:16px;max-width:28rem}
+  .login-brand{padding:1.6rem 1.25rem 1.8rem}
+  .login-brand img{width:96px}
+  .login-brand p{margin:1rem 0 .5rem}
+  .login-brand h1{font-size:2rem}
+  .login-panel{padding:1.6rem 1.35rem}
+}
 </style>
-<header><h1>Registro de Entrada e Saída 10°BPM</h1><p>Cadastro de visitantes e controle de entradas e saídas</p></header>
+<body class="login-page">
+<header id="systemHeader" hidden><h1>Registro de Entrada e Saída 10º BPM</h1><p>Cadastro de visitantes e controle de entradas e saídas</p></header>
 <main>
-<section id="login"><h2>Acesso ao sistema</h2>
+<section id="login">
+<div class="login-brand">
+<img src="./brasao-10bpm.png" alt="Brasão do 10º Batalhão da Polícia Militar">
+<p>10º BPM · Batalhão Alvorada</p>
+<h1>Sistema de Controle de Acesso</h1>
+</div>
+<div class="login-panel">
+<h2>Entrar no sistema</h2>
+<p>Use o e-mail e a senha da sua conta autorizada.</p>
 <form id="loginForm"><div class="grid">
 <label>E-mail <input id="email" type="email" autocomplete="username" required></label>
 <label>Senha <input id="password" type="password" autocomplete="current-password" required></label>
 </div><div class="actions"><button class="primary" id="signIn" disabled>Entrar</button></div>
-<p id="loginMessage" role="status">Carregando…</p></form></section>
+<p id="loginMessage" role="status">Carregando…</p></form>
+</div></section>
 <div id="app" hidden style="display:grid;gap:1rem">
 <section><div class="actions" style="margin:0;align-items:center"><strong id="profile"></strong><button id="refresh">Atualizar registros</button><button id="signOut">Sair da conta</button></div><p id="listMessage" role="status"></p></section>
 <section id="entrySection" hidden><h2>Nova entrada</h2>
@@ -404,6 +443,8 @@ byId('search').oninput = () => {
 };
 
 function showLogin(message) {
+  document.body.classList.add('login-page');
+  byId('systemHeader').hidden = true;
   byId('app').hidden = true;
   byId('entrySection').hidden = true;
   byId('login').hidden = false;
@@ -442,6 +483,8 @@ async function useSession(nextSession) {
   byId('profile').textContent = 'Perfil ' + profileLabels[profile];
   byId('searchLabel').textContent = profile === 'guarda' ? 'Buscar por nome ou documento' : 'Buscar por nome';
   byId('login').hidden = true;
+  document.body.classList.remove('login-page');
+  byId('systemHeader').hidden = false;
   byId('app').hidden = false;
   byId('entrySection').hidden = profile !== 'guarda';
   updateSubmit();
@@ -487,4 +530,5 @@ if (!projectUrl.startsWith('https://') || !publicKey.startsWith('sb_publishable_
   byId('signIn').disabled = false;
 }
 </script>
+</body>
 </html>
