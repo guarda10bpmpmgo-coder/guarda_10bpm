@@ -25,6 +25,8 @@
 <label>Telefone (opcional) <input id="phone" type="tel" maxlength="25" placeholder="(00) 00000-0000" autocomplete="off"></label>
 <label>Motivo da visita <input id="reason" required maxlength="160"></label>
 <label>Setor ou pessoa de destino (opcional) <input id="destination" maxlength="100"></label>
+<label>Veículo (opcional) <input id="vehicle" maxlength="60" placeholder="Ex.: carro, moto ou modelo"></label>
+<label>Placa (opcional) <input id="plate" maxlength="18" placeholder="Ex.: ABC1D23" autocapitalize="characters" autocomplete="off" spellcheck="false"></label>
 </div>
 <div class="actions">
 <button type="button" id="openCamera">Usar câmera</button>
@@ -203,11 +205,16 @@ window.addEventListener('pagehide', stopCamera);
 form.onsubmit = async event => {
   event.preventDefault();
   if (submit.disabled) return;
-  const [name, doc, reason, destination, phone] = ['name','document','reason','destination','phone']
+  const [name, doc, reason, destination, phone, vehicle, plate] =
+    ['name','document','reason','destination','phone','vehicle','plate']
     .map(field => byId(field).value.trim());
   if (!name || !doc || !reason) return tell('Preencha nome, documento e motivo.', true);
   if (phone && (!/^[0-9+(). -]+$/.test(phone) || !/^\d{8,15}$/.test(phone.replace(/\D/g, '')))) {
     return tell('Informe um telefone com 8 a 15 dígitos ou deixe o campo em branco.', true);
+  }
+  const normalizedPlate = plate.toUpperCase().replace(/[\s-]/g, '');
+  if (plate && !/^[A-Z0-9]{4,12}$/.test(normalizedPlate)) {
+    return tell('Informe uma placa com 4 a 12 letras ou números, ou deixe o campo em branco.', true);
   }
   saving = true;
   updateSubmit();
@@ -225,10 +232,12 @@ form.onsubmit = async event => {
       if (currentAuth !== authRevision) return;
       uploadedPhoto = {data:selectedPhoto, path};
     }
-    const {error} = await client.rpc('guarda_registrar_entrada_v2', {
+    const {error} = await client.rpc('guarda_registrar_entrada_v3', {
       p_nome:name, p_documento:doc, p_motivo:reason, p_destino:destination,
       p_foto_caminho:selectedPhoto ? uploadedPhoto.path : null,
-      p_telefone:phone || null
+      p_telefone:phone || null,
+      p_veiculo:vehicle || null,
+      p_placa:normalizedPlate || null
     });
     if (currentAuth !== authRevision) return;
     if (error?.code === '23505') return tell('Já existe uma entrada em aberto para esse documento.', true);
@@ -284,6 +293,10 @@ function renderList(id, rows) {
     ];
     if (row.saida_em) lines.push('Saída ' + dateFormat.format(new Date(row.saida_em)));
     if (row.telefone) lines.push('Telefone ' + row.telefone);
+    if (row.veiculo || row.placa) {
+      lines.push([row.veiculo && 'Veículo ' + row.veiculo, row.placa && 'Placa ' + row.placa]
+        .filter(Boolean).join(' · '));
+    }
     if (profile === 'guarda' && !row.foto_caminho) lines.push('Sem foto');
     for (const line of lines) {
       const paragraph = document.createElement('p');
@@ -328,6 +341,23 @@ function renderList(id, rows) {
       });
       button.setAttribute('aria-label','Registrar saída de ' + row.nome);
     }
+    if (profile === 'administrador') {
+      const button = addButton(item, 'Apagar registro', async () => {
+        if (!window.confirm('Apagar o registro de ' + row.nome + '? Ele sairá das listas da portaria.')) return;
+        button.disabled = true;
+        const revision = authRevision;
+        try {
+          const {data,error} = await client.rpc('guarda_excluir_visita', {p_id:row.id});
+          if (revision !== authRevision) return;
+          byId('listMessage').textContent = error ? 'Não foi possível apagar o registro.' :
+            (data ? 'Registro apagado.' : 'O registro já foi removido.');
+          if (!error) refreshLists();
+        } finally {
+          button.disabled = false;
+        }
+      });
+      button.setAttribute('aria-label','Apagar registro de ' + row.nome);
+    }
     list.append(item);
   }
   const state = statuses[id];
@@ -346,7 +376,7 @@ async function loadList(id) {
   if (!profile) return;
   const state = statuses[id];
   const revision = ++state.revision;
-  const {data,error} = await client.rpc('guarda_listar_visitas_v2', {
+  const {data,error} = await client.rpc('guarda_listar_visitas_v3', {
     p_abertas:id === 'inside', p_busca:id === 'history' ? byId('search').value : '',
     p_pagina:state.page
   });
@@ -401,14 +431,15 @@ async function useSession(nextSession) {
   if (!nextSession) return;
   const {data,error} = await client.rpc('guarda_meu_perfil');
   if (revision !== authRevision) return;
-  if (error || !['guarda','consulta'].includes(data)) {
+  const profileLabels = {guarda:'Guarda', consulta:'Consulta', administrador:'Administrador'};
+  if (error || !Object.hasOwn(profileLabels, data)) {
     await client.auth.signOut({scope:'local'});
     session = undefined;
     showLogin('Conta sem perfil de acesso ou indisponível. Confira a configuração no Supabase.');
     return;
   }
   profile = data;
-  byId('profile').textContent = profile === 'guarda' ? 'Perfil Guarda' : 'Perfil Consulta';
+  byId('profile').textContent = 'Perfil ' + profileLabels[profile];
   byId('searchLabel').textContent = profile === 'guarda' ? 'Buscar por nome ou documento' : 'Buscar por nome';
   byId('login').hidden = true;
   byId('app').hidden = false;
