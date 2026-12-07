@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Registro de Entrada e Saída 10°BPM</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f1f4f2;color:#20312b;font:16px system-ui,sans-serif}header{background:#19382e;color:#fff;padding:2rem max(1rem,calc((100vw - 960px)/2))}h1,h2,p{margin:0}header p{margin-top:.45rem;color:#d9e8df}main{max-width:992px;margin:auto;padding:1.5rem 1rem;display:grid;gap:1rem}section{background:#fff;border:1px solid #dce5df;border-radius:14px;padding:1.25rem}h2{font-size:1.2rem;margin-bottom:1rem}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr));gap:1rem}label{display:grid;gap:.35rem;font-weight:600}input{width:100%;min-width:0;font:inherit;border:1px solid #899d92;border-radius:7px;padding:.6rem;color:inherit}button{font:inherit;font-weight:650;padding:.55rem .8rem;border:1px solid #2d6652;background:#fff;color:#204b3b;border-radius:7px;cursor:pointer}button.primary{background:#245742;color:#fff}button:disabled{opacity:.6;cursor:wait}.actions{display:flex;gap:.5rem;flex-wrap:wrap;margin:.8rem 0}small,.muted{color:#52675d}#message{min-height:1.4em;margin-top:.6rem}#message.error{color:#a12927}img,video{object-fit:contain;border-radius:8px;background:#edf2ee;max-width:100%}#photoPreview,#camera{height:140px}ul{list-style:none;padding:0;margin:.5rem 0 0}li{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.75rem;border-top:1px solid #e2eae5;padding:.8rem 0;overflow-wrap:anywhere}li p{margin:.2rem 0}li img{width:60px;height:60px}li img.large{width:min(240px,100%);height:180px}#search{max-width:400px}
+</style>
+<header><h1>Registro de Entrada e Saída 10°BPM</h1><p>Cadastro de visitantes e controle de entradas e saídas</p></header>
+<main>
+<section><h2>Nova entrada</h2>
+<form id="entry">
+<div class="grid">
+<label>Nome completo <input id="name" required maxlength="120" autocomplete="off"></label>
+<label>Documento de identificação <input id="document" required maxlength="50" placeholder="Tipo e número" autocomplete="off"></label>
+<label>Motivo da visita <input id="reason" required maxlength="160"></label>
+<label>Setor ou pessoa de destino (opcional) <input id="destination" maxlength="100"></label>
+</div>
+<div class="actions">
+<button type="button" id="openCamera">Usar câmera</button>
+<button type="button" id="capture" hidden>Tirar foto</button>
+<button type="button" id="closeCamera" hidden>Fechar câmera</button>
+<button type="button" id="remove" hidden>Remover foto</button>
+</div>
+<label>Ou anexar uma foto (opcional) <input type="file" id="file" accept="image/jpeg,image/png,image/webp"></label>
+<video id="camera" autoplay playsinline muted hidden></video>
+<img id="photoPreview" alt="Prévia da foto do visitante" hidden>
+<div class="actions"><button class="primary" id="submit" disabled>Registrar entrada</button></div>
+<p id="message" role="status"></p>
+<small>Protótipo local. Use dados fictícios para testar. Os registros ficam neste navegador.</small>
+</form></section>
+<section><h2>Pessoas na unidade <span id="count"></span></h2><ul id="inside"></ul></section>
+<section><h2>Histórico de saídas</h2><label>Buscar por nome ou documento <input id="search" type="search"></label><ul id="history"></ul></section>
+</main>
+<script>
+'use strict';
+const byId = id => document.getElementById(id);
+const form = byId('entry');
+const camera = byId('camera');
+const preview = byId('photoPreview');
+const submit = byId('submit');
+const storageKey = 'registro-portaria-v1';
+const dateFormat = new Intl.DateTimeFormat('pt-BR', {dateStyle:'short',timeStyle:'short'});
+let records = [];
+let photo = '';
+let stream;
+let cameraRevision = 0;
+let photoRevision = 0;
+
+function tell(message, error = false) {
+  const status = byId('message');
+  status.textContent = message;
+  status.classList.toggle('error', error);
+}
+
+function store(next) {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(next));
+    records = next;
+    render();
+    return true;
+  } catch {
+    tell('Não foi possível gravar. Verifique o espaço e as permissões do navegador.', true);
+    return false;
+  }
+}
+
+function setPhoto(value) {
+  photo = value;
+  preview.hidden = !value;
+  byId('remove').hidden = !value;
+  if (value) preview.src = value;
+  else preview.removeAttribute('src');
+}
+
+function compress(source, width, height) {
+  const scale = Math.min(1, 480 / Math.max(width, height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(width * scale));
+  canvas.height = Math.max(1, Math.round(height * scale));
+  canvas.getContext('2d').drawImage(source, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/jpeg', 0.76);
+}
+
+function stopCamera() {
+  cameraRevision++;
+  stream?.getTracks().forEach(track => track.stop());
+  stream = undefined;
+  camera.srcObject = null;
+  camera.hidden = true;
+  byId('capture').hidden = true;
+  byId('closeCamera').hidden = true;
+  byId('openCamera').disabled = false;
+}
+
+byId('openCamera').onclick = async () => {
+  const revision = ++cameraRevision;
+  byId('openCamera').disabled = true;
+  try {
+    const incoming = await navigator.mediaDevices.getUserMedia({video:true,audio:false});
+    if (revision !== cameraRevision) {
+      incoming.getTracks().forEach(track => track.stop());
+      return;
+    }
+    stream = incoming;
+    camera.srcObject = stream;
+    camera.hidden = false;
+    byId('capture').hidden = false;
+    byId('closeCamera').hidden = false;
+    tell('Posicione o visitante e clique em Tirar foto.');
+  } catch {
+    if (revision !== cameraRevision) return;
+    stopCamera();
+    tell('A câmera está indisponível. Você pode anexar uma foto.', true);
+  }
+};
+byId('closeCamera').onclick = stopCamera;
+byId('capture').onclick = () => {
+  if (!camera.videoWidth) return tell('Aguarde a imagem da câmera aparecer.', true);
+  photoRevision++;
+  submit.disabled = false;
+  byId('file').value = '';
+  setPhoto(compress(camera, camera.videoWidth, camera.videoHeight));
+  stopCamera();
+  tell('Foto capturada.');
+};
+byId('remove').onclick = () => {
+  photoRevision++;
+  submit.disabled = false;
+  byId('file').value = '';
+  setPhoto('');
+  tell('Foto removida.');
+};
+byId('file').onchange = async event => {
+  const file = event.target.files[0];
+  if (!file) return;
+  if (!['image/jpeg','image/png','image/webp'].includes(file.type) || file.size > 15 * 1024 * 1024) {
+    event.target.value = '';
+    return tell('Anexe uma imagem JPG, PNG ou WebP de até 15 MB.', true);
+  }
+  const revision = ++photoRevision;
+  submit.disabled = true;
+  const url = URL.createObjectURL(file);
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    if (revision !== photoRevision) return;
+    setPhoto(compress(image, image.naturalWidth, image.naturalHeight));
+    stopCamera();
+    tell('Foto anexada.');
+  } catch {
+    if (revision === photoRevision) {
+      event.target.value = '';
+      tell('Não foi possível abrir essa imagem.', true);
+    }
+  } finally {
+    URL.revokeObjectURL(url);
+    if (revision === photoRevision) submit.disabled = false;
+  }
+};
+window.addEventListener('pagehide', stopCamera);
+
+form.onsubmit = event => {
+  event.preventDefault();
+  if (submit.disabled) return;
+  const fields = ['name','document','reason','destination'];
+  const data = Object.fromEntries(fields.map(field => [field, byId(field).value.trim()]));
+  if (!data.name || !data.document || !data.reason) return tell('Preencha nome, documento e motivo.', true);
+  if (records.some(record => !record.exit && normalize(record.document) === normalize(data.document))) {
+    return tell('Já existe uma entrada em aberto para esse documento.', true);
+  }
+  const record = {...data, photo, entry:Date.now(), exit:null};
+  if (store([record,...records])) {
+    stopCamera();
+    form.reset();
+    setPhoto('');
+    tell('Entrada registrada.');
+    byId('name').focus();
+  }
+};
+
+function normalize(value) {
+  return value.normalize('NFD').replace(/\p{Diacritic}/gu,'').toLocaleLowerCase('pt-BR');
+}
+
+function renderList(id, items, emptyText) {
+  const list = byId(id);
+  list.replaceChildren();
+  if (!items.length) {
+    const empty = document.createElement('li');
+    empty.className = 'muted';
+    empty.textContent = emptyText;
+    list.append(empty);
+    return;
+  }
+  for (const record of items) {
+    const row = document.createElement('li');
+    const details = document.createElement('div');
+    const name = document.createElement('strong');
+    name.textContent = record.name;
+    details.append(name);
+    const lines = [
+      [record.document, record.reason, record.destination].filter(Boolean).join(' · '),
+      'Entrada ' + dateFormat.format(record.entry)
+    ];
+    if (record.exit) lines.push('Saída ' + dateFormat.format(record.exit));
+    for (const line of lines) {
+      const text = document.createElement('p');
+      text.textContent = line;
+      details.append(text);
+    }
+    row.append(details);
+    if (record.photo) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      const image = document.createElement('img');
+      image.alt = 'Foto de ' + record.name + '. Clique para ampliar ou reduzir.';
+      image.src = record.photo;
+      button.setAttribute('aria-pressed','false');
+      button.style.padding = '0';
+      button.onclick = () => button.setAttribute('aria-pressed', String(image.classList.toggle('large')));
+      button.append(image);
+      row.append(button);
+    }
+    if (!record.exit) {
+      const button = document.createElement('button');
+      button.textContent = 'Registrar saída';
+      button.setAttribute('aria-label','Registrar saída de ' + record.name);
+      button.onclick = () => {
+        const next = records.map(item => item === record ? {...item, exit:Date.now()} : item);
+        if (store(next)) tell('Saída registrada para ' + record.name + '.');
+      };
+      row.append(button);
+    }
+    list.append(row);
+  }
+}
+
+function render() {
+  const inside = records.filter(record => !record.exit);
+  const filter = normalize(byId('search').value.trim());
+  const history = records.filter(record => record.exit && [record.name, record.document]
+    .some(value => normalize(value).includes(filter))).sort((a,b) => b.exit - a.exit);
+  byId('count').textContent = '(' + inside.length + ')';
+  renderList('inside',inside,'Nenhuma entrada em aberto.');
+  renderList('history',history,'Nenhuma saída encontrada.');
+}
+
+byId('search').oninput = render;
+window.addEventListener('storage', event => {
+  if (event.key === storageKey || event.key === null) loadRecords();
+});
+function loadRecords() {
+  try {
+    records = JSON.parse(localStorage.getItem(storageKey) ?? '[]');
+    render();
+    submit.disabled = false;
+  } catch {
+    submit.disabled = true;
+    tell('Não foi possível ler os registros deste navegador.', true);
+  }
+}
+loadRecords();
+</script>
+</html>
