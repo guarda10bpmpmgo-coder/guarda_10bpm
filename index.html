@@ -4,11 +4,20 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Registro de Entrada e Saída 10°BPM</title>
 <style>
+[hidden]{display:none!important}
 *{box-sizing:border-box}body{margin:0;background:#f1f4f2;color:#20312b;font:16px system-ui,sans-serif}header{background:#19382e;color:#fff;padding:2rem max(1rem,calc((100vw - 960px)/2))}h1,h2,p{margin:0}header p{margin-top:.45rem;color:#d9e8df}main{max-width:992px;margin:auto;padding:1.5rem 1rem;display:grid;gap:1rem}section{background:#fff;border:1px solid #dce5df;border-radius:14px;padding:1.25rem}h2{font-size:1.2rem;margin-bottom:1rem}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr));gap:1rem}label{display:grid;gap:.35rem;font-weight:600}input{width:100%;min-width:0;font:inherit;border:1px solid #899d92;border-radius:7px;padding:.6rem;color:inherit}button{font:inherit;font-weight:650;padding:.55rem .8rem;border:1px solid #2d6652;background:#fff;color:#204b3b;border-radius:7px;cursor:pointer}button.primary{background:#245742;color:#fff}button:disabled{opacity:.6;cursor:wait}.actions{display:flex;gap:.5rem;flex-wrap:wrap;margin:.8rem 0}small,.muted{color:#52675d}#message{min-height:1.4em;margin-top:.6rem}#message.error{color:#a12927}img,video{object-fit:contain;border-radius:8px;background:#edf2ee;max-width:100%}#photoPreview,#camera{height:140px}ul{list-style:none;padding:0;margin:.5rem 0 0}li{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.75rem;border-top:1px solid #e2eae5;padding:.8rem 0;overflow-wrap:anywhere}li p{margin:.2rem 0}li img{width:60px;height:60px}li img.large{width:min(240px,100%);height:180px}#search{max-width:400px}
 </style>
 <header><h1>Registro de Entrada e Saída 10°BPM</h1><p>Cadastro de visitantes e controle de entradas e saídas</p></header>
 <main>
-<section><h2>Nova entrada</h2>
+<section id="login"><h2>Acesso ao sistema</h2>
+<form id="loginForm"><div class="grid">
+<label>E-mail <input id="email" type="email" autocomplete="username" required></label>
+<label>Senha <input id="password" type="password" autocomplete="current-password" required></label>
+</div><div class="actions"><button class="primary" id="signIn" disabled>Entrar</button></div>
+<p id="loginMessage" role="status">Carregando…</p></form></section>
+<div id="app" hidden style="display:grid;gap:1rem">
+<section><div class="actions" style="margin:0;align-items:center"><strong id="profile"></strong><button id="refresh">Atualizar registros</button><button id="signOut">Sair da conta</button></div><p id="listMessage" role="status"></p></section>
+<section id="entrySection" hidden><h2>Nova entrada</h2>
 <form id="entry">
 <div class="grid">
 <label>Nome completo <input id="name" required maxlength="120" autocomplete="off"></label>
@@ -27,44 +36,46 @@
 <img id="photoPreview" alt="Prévia da foto do visitante" hidden>
 <div class="actions"><button class="primary" id="submit" disabled>Registrar entrada</button></div>
 <p id="message" role="status"></p>
-<small>Protótipo local. Use dados fictícios para testar. Os registros ficam neste navegador.</small>
+<small>Use dados fictícios durante o piloto.</small>
 </form></section>
-<section><h2>Pessoas na unidade <span id="count"></span></h2><ul id="inside"></ul></section>
-<section><h2>Histórico de saídas</h2><label>Buscar por nome ou documento <input id="search" type="search"></label><ul id="history"></ul></section>
-</main>
+<section><h2>Pessoas na unidade <span id="count"></span></h2><ul id="inside"></ul><div class="actions" id="insidePages"></div></section>
+<section><h2>Histórico de saídas</h2><label><span id="searchLabel">Buscar por nome</span> <input id="search" type="search"></label><ul id="history"></ul><div class="actions" id="historyPages"></div></section>
+</div></main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.87.1/dist/umd/supabase.js"></script>
 <script>
 'use strict';
+const projectUrl = 'https://qgqsgrpwskrbtgyjupfh.supabase.co';
+const publicKey = 'sb_publishable_2DXLN7Mz-t_U0-esF9w8CQ_Q-YBdGXC';
 const byId = id => document.getElementById(id);
 const form = byId('entry');
 const camera = byId('camera');
 const preview = byId('photoPreview');
 const submit = byId('submit');
-const storageKey = 'registro-portaria-v1';
-const dateFormat = new Intl.DateTimeFormat('pt-BR', {dateStyle:'short',timeStyle:'short'});
-let records = [];
-let photo = '';
-let stream;
-let cameraRevision = 0;
-let photoRevision = 0;
+const dateFormat = new Intl.DateTimeFormat('pt-BR', {dateStyle:'short',timeStyle:'short', timeZone:'America/Sao_Paulo'});
+const statuses = {inside:{page:0, revision:0}, history:{page:0, revision:0}};
+let client, session, profile, stream;
+let photo = '', cameraRevision = 0, photoRevision = 0;
+let photoLoading = false, saving = false, authRevision = 0, searchTimer;
+let uploadedPhoto;
+const objectUrls = new Set();
 
 function tell(message, error = false) {
   const status = byId('message');
   status.textContent = message;
   status.classList.toggle('error', error);
 }
-
-function store(next) {
-  try {
-    localStorage.setItem(storageKey, JSON.stringify(next));
-    records = next;
-    render();
-    return true;
-  } catch {
-    tell('Não foi possível gravar. Verifique o espaço e as permissões do navegador.', true);
-    return false;
-  }
+function updateSubmit() {
+  submit.disabled = profile !== 'guarda' || photoLoading || saving;
 }
-
+function resetForm() {
+  stopCamera();
+  if (photoLoading) photoRevision++;
+  photoLoading = false;
+  uploadedPhoto = undefined;
+  form.reset();
+  setPhoto('');
+  updateSubmit();
+}
 function setPhoto(value) {
   photo = value;
   preview.hidden = !value;
@@ -118,7 +129,8 @@ byId('closeCamera').onclick = stopCamera;
 byId('capture').onclick = () => {
   if (!camera.videoWidth) return tell('Aguarde a imagem da câmera aparecer.', true);
   photoRevision++;
-  submit.disabled = false;
+  photoLoading = false;
+  updateSubmit();
   byId('file').value = '';
   setPhoto(compress(camera, camera.videoWidth, camera.videoHeight));
   stopCamera();
@@ -126,7 +138,8 @@ byId('capture').onclick = () => {
 };
 byId('remove').onclick = () => {
   photoRevision++;
-  submit.disabled = false;
+  photoLoading = false;
+  updateSubmit();
   byId('file').value = '';
   setPhoto('');
   tell('Foto removida.');
@@ -139,7 +152,8 @@ byId('file').onchange = async event => {
     return tell('Anexe uma imagem JPG, PNG ou WebP de até 15 MB.', true);
   }
   const revision = ++photoRevision;
-  submit.disabled = true;
+  photoLoading = true;
+  updateSubmit();
   const url = URL.createObjectURL(file);
   try {
     const image = new Image();
@@ -156,111 +170,263 @@ byId('file').onchange = async event => {
     }
   } finally {
     URL.revokeObjectURL(url);
-    if (revision === photoRevision) submit.disabled = false;
+    if (revision === photoRevision) {
+      photoLoading = false;
+      updateSubmit();
+    }
   }
 };
 window.addEventListener('pagehide', stopCamera);
 
-form.onsubmit = event => {
+
+form.onsubmit = async event => {
   event.preventDefault();
   if (submit.disabled) return;
-  const fields = ['name','document','reason','destination'];
-  const data = Object.fromEntries(fields.map(field => [field, byId(field).value.trim()]));
-  if (!data.name || !data.document || !data.reason) return tell('Preencha nome, documento e motivo.', true);
-  if (records.some(record => !record.exit && normalize(record.document) === normalize(data.document))) {
-    return tell('Já existe uma entrada em aberto para esse documento.', true);
-  }
-  const record = {...data, photo, entry:Date.now(), exit:null};
-  if (store([record,...records])) {
-    stopCamera();
-    form.reset();
-    setPhoto('');
+  const [name, doc, reason, destination] = ['name','document','reason','destination']
+    .map(field => byId(field).value.trim());
+  if (!name || !doc || !reason) return tell('Preencha nome, documento e motivo.', true);
+  saving = true;
+  updateSubmit();
+  const currentAuth = authRevision;
+  const selectedPhoto = photo;
+  const userId = session.user.id;
+  tell('Registrando entrada…');
+  try {
+    if (selectedPhoto && uploadedPhoto?.data !== selectedPhoto) {
+      const blob = await (await fetch(selectedPhoto)).blob();
+      if (blob.size > 524288) return tell('A foto ficou muito grande. Escolha outra imagem.', true);
+      const path = userId + '/' + crypto.randomUUID() + '.jpg';
+      const {error} = await client.storage.from('guarda-fotos').upload(path, blob, {contentType:'image/jpeg'});
+      if (error) return tell('Não foi possível enviar a foto. Tente novamente.', true);
+      if (currentAuth !== authRevision) return;
+      uploadedPhoto = {data:selectedPhoto, path};
+    }
+    const {error} = await client.rpc('guarda_registrar_entrada', {
+      p_nome:name, p_documento:doc, p_motivo:reason, p_destino:destination,
+      p_foto_caminho:selectedPhoto ? uploadedPhoto.path : null
+    });
+    if (currentAuth !== authRevision) return;
+    if (error?.code === '23505') return tell('Já existe uma entrada em aberto para esse documento.', true);
+    if (error) return tell('Não foi possível registrar a entrada. Confira os campos e tente novamente.', true);
+    resetForm();
     tell('Entrada registrada.');
-    byId('name').focus();
+    statuses.inside.page = 0;
+    loadList('inside');
+  } catch {
+    if (currentAuth === authRevision) tell('Falha de conexão. Atualize os registros antes de tentar novamente.', true);
+  } finally {
+    saving = false;
+    updateSubmit();
   }
 };
 
-function normalize(value) {
-  return value.normalize('NFD').replace(/\p{Diacritic}/gu,'').toLocaleLowerCase('pt-BR');
+function addButton(parent, label, onClick) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = label;
+  button.onclick = onClick;
+  parent.append(button);
+  return button;
 }
 
-function renderList(id, items, emptyText) {
+function clearList(id) {
   const list = byId(id);
-  list.replaceChildren();
-  if (!items.length) {
-    const empty = document.createElement('li');
-    empty.className = 'muted';
-    empty.textContent = emptyText;
-    list.append(empty);
-    return;
+  for (const image of list.querySelectorAll('img')) {
+    URL.revokeObjectURL(image.src);
+    objectUrls.delete(image.src);
   }
-  for (const record of items) {
-    const row = document.createElement('li');
+  list.replaceChildren();
+  byId(id + 'Pages').replaceChildren();
+  return list;
+}
+
+function renderList(id, rows) {
+  const list = clearList(id);
+  if (!rows.length) {
+    const empty = document.createElement('li');
+    empty.textContent = 'Nenhum registro nesta página.';
+    list.append(empty);
+  }
+  for (const row of rows) {
+    const item = document.createElement('li');
     const details = document.createElement('div');
     const name = document.createElement('strong');
-    name.textContent = record.name;
+    name.textContent = row.nome;
     details.append(name);
     const lines = [
-      [record.document, record.reason, record.destination].filter(Boolean).join(' · '),
-      'Entrada ' + dateFormat.format(record.entry)
+      [row.documento,row.motivo,row.destino].filter(Boolean).join(' · '),
+      'Entrada ' + dateFormat.format(new Date(row.entrada_em))
     ];
-    if (record.exit) lines.push('Saída ' + dateFormat.format(record.exit));
+    if (row.saida_em) lines.push('Saída ' + dateFormat.format(new Date(row.saida_em)));
     for (const line of lines) {
-      const text = document.createElement('p');
-      text.textContent = line;
-      details.append(text);
+      const paragraph = document.createElement('p');
+      paragraph.textContent = line;
+      details.append(paragraph);
     }
-    row.append(details);
-    if (record.photo) {
-      const button = document.createElement('button');
-      button.type = 'button';
-      const image = document.createElement('img');
-      image.alt = 'Foto de ' + record.name + '. Clique para ampliar ou reduzir.';
-      image.src = record.photo;
-      button.setAttribute('aria-pressed','false');
-      button.style.padding = '0';
-      button.onclick = () => button.setAttribute('aria-pressed', String(image.classList.toggle('large')));
-      button.append(image);
-      row.append(button);
+    item.append(details);
+    if (row.foto_caminho) {
+      const photoButton = addButton(item, 'Ver foto de ' + row.nome, async () => {
+        photoButton.disabled = true;
+        try {
+          const {data,error} = await client.storage.from('guarda-fotos').download(row.foto_caminho);
+          if (!item.isConnected) return;
+          if (error) {
+            byId('listMessage').textContent = 'Não foi possível abrir a foto.';
+            return;
+          }
+          const image = document.createElement('img');
+          image.alt = 'Foto de ' + row.nome;
+          image.className = 'large';
+          image.src = URL.createObjectURL(data);
+          objectUrls.add(image.src);
+          photoButton.replaceWith(image);
+        } finally {
+          photoButton.disabled = false;
+        }
+      });
     }
-    if (!record.exit) {
-      const button = document.createElement('button');
-      button.textContent = 'Registrar saída';
-      button.setAttribute('aria-label','Registrar saída de ' + record.name);
-      button.onclick = () => {
-        const next = records.map(item => item === record ? {...item, exit:Date.now()} : item);
-        if (store(next)) tell('Saída registrada para ' + record.name + '.');
-      };
-      row.append(button);
+    if (id === 'inside' && profile === 'guarda') {
+      const button = addButton(item, 'Registrar saída', async () => {
+        button.disabled = true;
+        const revision = authRevision;
+        try {
+          const {data,error} = await client.rpc('guarda_registrar_saida', {p_id:row.id});
+          if (revision !== authRevision) return;
+          byId('listMessage').textContent = error ? 'Não foi possível registrar a saída.' :
+            (data ? 'Saída registrada para ' + row.nome + '.' : 'A saída já estava registrada.');
+          if (!error) refreshLists();
+        } finally {
+          button.disabled = false;
+        }
+      });
+      button.setAttribute('aria-label','Registrar saída de ' + row.nome);
     }
-    list.append(row);
+    list.append(item);
   }
+  const state = statuses[id];
+  const controls = byId(id + 'Pages');
+  if (state.page > 0) addButton(controls,'Página anterior', () => {
+    state.page--;
+    loadList(id);
+  });
+  if (rows.length === 50) addButton(controls,'Próxima página', () => {
+    state.page++;
+    loadList(id);
+  });
 }
 
-function render() {
-  const inside = records.filter(record => !record.exit);
-  const filter = normalize(byId('search').value.trim());
-  const history = records.filter(record => record.exit && [record.name, record.document]
-    .some(value => normalize(value).includes(filter))).sort((a,b) => b.exit - a.exit);
-  byId('count').textContent = '(' + inside.length + ')';
-  renderList('inside',inside,'Nenhuma entrada em aberto.');
-  renderList('history',history,'Nenhuma saída encontrada.');
+async function loadList(id) {
+  if (!profile) return;
+  const state = statuses[id];
+  const revision = ++state.revision;
+  const {data,error} = await client.rpc('guarda_listar_visitas', {
+    p_abertas:id === 'inside', p_busca:id === 'history' ? byId('search').value : '',
+    p_pagina:state.page
+  });
+  if (revision !== state.revision || !profile) return;
+  if (error) {
+    clearList(id);
+    byId('listMessage').textContent = 'Não foi possível consultar os registros. Clique em Atualizar registros.';
+    return;
+  }
+  renderList(id,data);
+}
+function refreshLists() {
+  loadList('inside');
+  loadList('history');
+}
+byId('refresh').onclick = () => {
+  byId('listMessage').textContent = '';
+  refreshLists();
+};
+byId('search').oninput = () => {
+  statuses.history.page = 0;
+  statuses.history.revision++;
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => loadList('history'), 250);
+};
+
+function showLogin(message) {
+  byId('app').hidden = true;
+  byId('entrySection').hidden = true;
+  byId('login').hidden = false;
+  byId('loginMessage').textContent = message;
 }
 
-byId('search').oninput = render;
-window.addEventListener('storage', event => {
-  if (event.key === storageKey || event.key === null) loadRecords();
-});
-function loadRecords() {
+async function useSession(nextSession) {
+  if (session?.user.id && nextSession?.user.id === session.user.id) {
+    session = nextSession;
+    return;
+  }
+  const revision = ++authRevision;
+  session = nextSession;
+  profile = undefined;
+  for (const id of Object.keys(statuses)) {
+    statuses[id].page = 0;
+    statuses[id].revision++;
+    clearList(id);
+  }
+  byId('search').value = '';
+  byId('listMessage').textContent = '';
+  tell('');
+  resetForm();
+  showLogin(nextSession ? 'Verificando permissões…' : '');
+  if (!nextSession) return;
+  const {data,error} = await client.rpc('guarda_meu_perfil');
+  if (revision !== authRevision) return;
+  if (error || !['guarda','consulta'].includes(data)) {
+    await client.auth.signOut({scope:'local'});
+    session = undefined;
+    showLogin('Conta sem perfil de acesso ou indisponível. Confira a configuração no Supabase.');
+    return;
+  }
+  profile = data;
+  byId('profile').textContent = profile === 'guarda' ? 'Perfil Guarda' : 'Perfil Consulta';
+  byId('searchLabel').textContent = profile === 'guarda' ? 'Buscar por nome ou documento' : 'Buscar por nome';
+  byId('login').hidden = true;
+  byId('app').hidden = false;
+  byId('entrySection').hidden = profile !== 'guarda';
+  updateSubmit();
+  refreshLists();
+}
+
+byId('loginForm').onsubmit = async event => {
+  event.preventDefault();
+  byId('signIn').disabled = true;
+  byId('loginMessage').textContent = 'Entrando…';
   try {
-    records = JSON.parse(localStorage.getItem(storageKey) ?? '[]');
-    render();
-    submit.disabled = false;
-  } catch {
-    submit.disabled = true;
-    tell('Não foi possível ler os registros deste navegador.', true);
+    const {data,error} = await client.auth.signInWithPassword({
+      email:byId('email').value.trim(), password:byId('password').value
+    });
+    byId('password').value = '';
+    if (error) showLogin('Não foi possível entrar. Confira o e-mail, a senha e a conexão.');
+    else await useSession(data.session);
+  } finally {
+    byId('signIn').disabled = false;
   }
+};
+byId('signOut').onclick = async () => {
+  const {error} = await client.auth.signOut({scope:'local'});
+  if (error) byId('listMessage').textContent = 'Não foi possível encerrar a sessão. Tente novamente.';
+  else await useSession(null);
+};
+window.addEventListener('pagehide', () => {
+  for (const url of objectUrls) URL.revokeObjectURL(url);
+});
+window.addEventListener('pageshow', event => { if (event.persisted) refreshLists(); });
+
+if (!projectUrl.startsWith('https://') || !publicKey.startsWith('sb_publishable_')) {
+  showLogin('A conexão do projeto Supabase ainda precisa ser configurada.');
+} else if (!window.supabase) {
+  showLogin('Não foi possível carregar a conexão. Atualize a página.');
+} else {
+  client = window.supabase.createClient(projectUrl, publicKey, {auth:{persistSession:true, detectSessionInUrl:false}});
+  client.auth.onAuthStateChange((event, nextSession) => {
+    if (event === 'INITIAL_SESSION' || event === 'SIGNED_OUT') {
+      setTimeout(() => useSession(nextSession), 0);
+    }
+  });
+  byId('signIn').disabled = false;
 }
-loadRecords();
 </script>
 </html>
