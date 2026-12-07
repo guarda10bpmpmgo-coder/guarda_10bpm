@@ -22,6 +22,7 @@
 <div class="grid">
 <label>Nome completo <input id="name" required maxlength="120" autocomplete="off"></label>
 <label>Documento de identificação <input id="document" required maxlength="50" placeholder="Tipo e número" autocomplete="off"></label>
+<label>Telefone (opcional) <input id="phone" type="tel" maxlength="25" placeholder="(00) 00000-0000" autocomplete="off"></label>
 <label>Motivo da visita <input id="reason" required maxlength="160"></label>
 <label>Setor ou pessoa de destino (opcional) <input id="destination" maxlength="100"></label>
 </div>
@@ -32,6 +33,7 @@
 <button type="button" id="remove" hidden>Remover foto</button>
 </div>
 <label>Ou anexar uma foto (opcional) <input type="file" id="file" accept="image/jpeg,image/png,image/webp"></label>
+<small id="photoStatus">Nenhuma foto selecionada. As fotos são reduzidas a até 50 KB ao anexar ou capturar.</small>
 <video id="camera" autoplay playsinline muted hidden></video>
 <img id="photoPreview" alt="Prévia da foto do visitante" hidden>
 <div class="actions"><button class="primary" id="submit" disabled>Registrar entrada</button></div>
@@ -51,6 +53,7 @@ const form = byId('entry');
 const camera = byId('camera');
 const preview = byId('photoPreview');
 const submit = byId('submit');
+const maxPhotoBytes = 50000;
 const dateFormat = new Intl.DateTimeFormat('pt-BR', {dateStyle:'short',timeStyle:'short', timeZone:'America/Sao_Paulo'});
 const statuses = {inside:{page:0, revision:0}, history:{page:0, revision:0}};
 let client, session, profile, stream;
@@ -82,15 +85,29 @@ function setPhoto(value) {
   byId('remove').hidden = !value;
   if (value) preview.src = value;
   else preview.removeAttribute('src');
+  byId('photoStatus').textContent = value
+    ? 'Foto pronta para salvar com a entrada (' + (photoBytes(value) / 1000).toFixed(1).replace('.', ',') + ' KB).'
+    : 'Nenhuma foto selecionada. As fotos são reduzidas a até 50 KB ao anexar ou capturar.';
+}
+function photoBytes(dataUrl) {
+  const encoded = dataUrl.slice(dataUrl.indexOf(',') + 1);
+  const padding = encoded.endsWith('==') ? 2 : encoded.endsWith('=') ? 1 : 0;
+  return encoded.length * 3 / 4 - padding;
 }
 
 function compress(source, width, height) {
-  const scale = Math.min(1, 480 / Math.max(width, height));
   const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(width * scale));
-  canvas.height = Math.max(1, Math.round(height * scale));
-  canvas.getContext('2d').drawImage(source, 0, 0, canvas.width, canvas.height);
-  return canvas.toDataURL('image/jpeg', 0.76);
+  for (const maxSide of [640, 480, 360, 270, 180, 120]) {
+    const scale = Math.min(1, maxSide / Math.max(width, height));
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    canvas.getContext('2d').drawImage(source, 0, 0, canvas.width, canvas.height);
+    for (const quality of [0.82, 0.65, 0.48, 0.32]) {
+      const image = canvas.toDataURL('image/jpeg', quality);
+      if (image.startsWith('data:image/jpeg;') && photoBytes(image) <= maxPhotoBytes) return image;
+    }
+  }
+  throw new Error('Não foi possível reduzir a foto a 50 KB.');
 }
 
 function stopCamera() {
@@ -132,9 +149,13 @@ byId('capture').onclick = () => {
   photoLoading = false;
   updateSubmit();
   byId('file').value = '';
-  setPhoto(compress(camera, camera.videoWidth, camera.videoHeight));
-  stopCamera();
-  tell('Foto capturada.');
+  try {
+    setPhoto(compress(camera, camera.videoWidth, camera.videoHeight));
+    stopCamera();
+    tell('Foto capturada. Ela será salva ao registrar a entrada.');
+  } catch {
+    tell('Não foi possível reduzir a foto a 50 KB. Tente capturar novamente.', true);
+  }
 };
 byId('remove').onclick = () => {
   photoRevision++;
@@ -162,11 +183,11 @@ byId('file').onchange = async event => {
     if (revision !== photoRevision) return;
     setPhoto(compress(image, image.naturalWidth, image.naturalHeight));
     stopCamera();
-    tell('Foto anexada.');
+    tell('Foto anexada. Ela será salva ao registrar a entrada.');
   } catch {
     if (revision === photoRevision) {
       event.target.value = '';
-      tell('Não foi possível abrir essa imagem.', true);
+      tell('Não foi possível abrir ou reduzir essa foto a 50 KB.', true);
     }
   } finally {
     URL.revokeObjectURL(url);
@@ -182,9 +203,12 @@ window.addEventListener('pagehide', stopCamera);
 form.onsubmit = async event => {
   event.preventDefault();
   if (submit.disabled) return;
-  const [name, doc, reason, destination] = ['name','document','reason','destination']
+  const [name, doc, reason, destination, phone] = ['name','document','reason','destination','phone']
     .map(field => byId(field).value.trim());
   if (!name || !doc || !reason) return tell('Preencha nome, documento e motivo.', true);
+  if (phone && (!/^[0-9+(). -]+$/.test(phone) || !/^\d{8,15}$/.test(phone.replace(/\D/g, '')))) {
+    return tell('Informe um telefone com 8 a 15 dígitos ou deixe o campo em branco.', true);
+  }
   saving = true;
   updateSubmit();
   const currentAuth = authRevision;
@@ -194,22 +218,23 @@ form.onsubmit = async event => {
   try {
     if (selectedPhoto && uploadedPhoto?.data !== selectedPhoto) {
       const blob = await (await fetch(selectedPhoto)).blob();
-      if (blob.size > 524288) return tell('A foto ficou muito grande. Escolha outra imagem.', true);
+      if (blob.size > maxPhotoBytes) return tell('A foto excede o limite de 50 KB.', true);
       const path = userId + '/' + crypto.randomUUID() + '.jpg';
       const {error} = await client.storage.from('guarda-fotos').upload(path, blob, {contentType:'image/jpeg'});
       if (error) return tell('Não foi possível enviar a foto. Tente novamente.', true);
       if (currentAuth !== authRevision) return;
       uploadedPhoto = {data:selectedPhoto, path};
     }
-    const {error} = await client.rpc('guarda_registrar_entrada', {
+    const {error} = await client.rpc('guarda_registrar_entrada_v2', {
       p_nome:name, p_documento:doc, p_motivo:reason, p_destino:destination,
-      p_foto_caminho:selectedPhoto ? uploadedPhoto.path : null
+      p_foto_caminho:selectedPhoto ? uploadedPhoto.path : null,
+      p_telefone:phone || null
     });
     if (currentAuth !== authRevision) return;
     if (error?.code === '23505') return tell('Já existe uma entrada em aberto para esse documento.', true);
     if (error) return tell('Não foi possível registrar a entrada. Confira os campos e tente novamente.', true);
     resetForm();
-    tell('Entrada registrada.');
+    tell(selectedPhoto ? 'Entrada registrada com foto. Abra “Ver foto” na lista abaixo.' : 'Entrada registrada sem foto.');
     statuses.inside.page = 0;
     loadList('inside');
   } catch {
@@ -258,6 +283,8 @@ function renderList(id, rows) {
       'Entrada ' + dateFormat.format(new Date(row.entrada_em))
     ];
     if (row.saida_em) lines.push('Saída ' + dateFormat.format(new Date(row.saida_em)));
+    if (row.telefone) lines.push('Telefone ' + row.telefone);
+    if (profile === 'guarda' && !row.foto_caminho) lines.push('Sem foto');
     for (const line of lines) {
       const paragraph = document.createElement('p');
       paragraph.textContent = line;
@@ -319,7 +346,7 @@ async function loadList(id) {
   if (!profile) return;
   const state = statuses[id];
   const revision = ++state.revision;
-  const {data,error} = await client.rpc('guarda_listar_visitas', {
+  const {data,error} = await client.rpc('guarda_listar_visitas_v2', {
     p_abertas:id === 'inside', p_busca:id === 'history' ? byId('search').value : '',
     p_pagina:state.page
   });
