@@ -92,6 +92,10 @@ body:not(.login-page){background:#edf2f8;color:#172945}
 #entry select{font:inherit;color:#172945;background:#fff;border:1px solid #a3b6ce;border-radius:7px;min-height:42px;padding:.6rem;width:100%}
 #destinationMessage,#destinationAdminMessage{margin-top:.45rem;color:#405674}
 #destinationMessage:empty,#destinationAdminMessage:empty{display:none}
+#visitorMatches{padding:0;margin:0}
+#visitorMatches li{background:white;padding:.65rem .8rem;border:1px solid #d7e2f0;border-radius:8px;margin-bottom:.4rem}
+#visitorChoice{display:flex;align-items:center;justify-content:space-between;gap:.6rem;flex-wrap:wrap}
+#visitorSearchStatus:empty,#visitorMatches:empty{display:none}
 .app-view{display:grid;gap:1rem}
 .admin-nav a{display:inline-flex;align-items:center;min-height:40px;padding:.5rem .8rem;border-radius:8px;background:#174a7e;color:white;font-weight:650;text-decoration:none}
 .admin-nav a:hover{background:#123b66}
@@ -172,10 +176,15 @@ body:not(.login-page){background:#edf2f8;color:#172945}
 <fieldset class="entry-group entry-full">
 <legend>Identificação do visitante</legend>
 <div class="entry-fields">
-<label class="entry-full">Nome completo <input id="name" required maxlength="120" autocomplete="off"></label>
+<label class="entry-full">Nome completo <input id="name" required maxlength="120" autocomplete="off" aria-describedby="visitorSearchStatus"></label>
+<small id="visitorSearchStatus" class="entry-full" role="status"></small>
+<ul id="visitorMatches" class="entry-full" aria-label="Visitantes encontrados"></ul>
+<div id="visitorChoice" class="entry-full" hidden><strong id="selectedVisitorLabel"></strong><button id="clearVisitor" type="button">Trocar visitante</button></div>
+<div id="newVisitorFields" class="entry-fields entry-full">
 <label>Tipo de documento <select id="documentType" required><option value="">Selecione</option><option>RG</option><option>CPF</option></select></label>
 <label>Número do documento <input id="document" required maxlength="25" placeholder="Número do RG ou CPF" autocomplete="off"></label>
 <label>Telefone (opcional) <input id="phone" type="tel" inputmode="numeric" maxlength="11" pattern="[0-9]{11}" placeholder="DDD + 9 dígitos" autocomplete="off"></label>
+</div>
 </div>
 </fieldset>
 <fieldset class="entry-group">
@@ -238,6 +247,7 @@ let photo = '', cameraRevision = 0, photoRevision = 0;
 let usersPage = 0, usersRevision = 0;
 let adminView = new URLSearchParams(window.location.search).get('area') === 'administracao';
 let destinationRevision = 0;
+let selectedVisitor = null, visitorRevision = 0, visitorTimer;
 let editingDestination = null;
 let photoLoading = false, saving = false, authRevision = 0, searchTimer;
 let uploadedPhoto;
@@ -257,6 +267,7 @@ function resetForm() {
   photoLoading = false;
   uploadedPhoto = undefined;
   form.reset();
+  setSelectedVisitor(null);
   setPhoto('');
   updateSubmit();
 }
@@ -387,12 +398,15 @@ form.onsubmit = async event => {
   const [name, doc, docType, reason, destination, phone, vehicle, plate] =
     ['name','document','documentType','reason','destination','phone','vehicle','plate']
     .map(field => byId(field).value.trim());
-  if (!name || !doc || !docType || !reason) return tell('Preencha nome, tipo e número do documento e motivo.', true);
+  const returningVisitor = selectedVisitor;
+  if (!name || !reason || (!returningVisitor && (!doc || !docType))) {
+    return tell('Preencha os dados do visitante e o motivo da visita.', true);
+  }
   const normalizedDocument = doc.toUpperCase().replace(/[.\s/-]/g, '');
-  if (docType === 'CPF' ? !/^\d{11}$/.test(normalizedDocument) : !/^[A-Z0-9]{3,25}$/.test(normalizedDocument)) {
+  if (!returningVisitor && (docType === 'CPF' ? !/^\d{11}$/.test(normalizedDocument) : !/^[A-Z0-9]{3,25}$/.test(normalizedDocument))) {
     return tell('Confira o número do ' + docType + '.', true);
   }
-  if (phone && !/^\d{11}$/.test(phone)) {
+  if (!returningVisitor && phone && !/^\d{11}$/.test(phone)) {
     return tell('Informe os 11 dígitos do telefone, incluindo o DDD, ou deixe em branco.', true);
   }
   const normalizedPlate = plate.toUpperCase().replace(/[\s-]/g, '');
@@ -415,14 +429,18 @@ form.onsubmit = async event => {
       if (currentAuth !== authRevision) return;
       uploadedPhoto = {data:selectedPhoto, path};
     }
-    const {error} = await client.rpc('guarda_registrar_entrada_v4', {
-      p_nome:name, p_tipo_documento:docType, p_documento:normalizedDocument, p_motivo:reason,
+    const visit = {
+      p_motivo:reason,
       p_destino_id:destination || null,
       p_foto_caminho:selectedPhoto ? uploadedPhoto.path : null,
-      p_telefone:phone || null,
       p_veiculo:vehicle || null,
       p_placa:normalizedPlate || null
-    });
+    };
+    const {error} = returningVisitor
+      ? await client.rpc('guarda_registrar_retorno', {...visit,p_visita_id:returningVisitor.visita_id})
+      : await client.rpc('guarda_registrar_entrada_v4', {
+        ...visit, p_nome:name, p_tipo_documento:docType, p_documento:normalizedDocument, p_telefone:phone || null
+      });
     if (currentAuth !== authRevision) return;
     if (error?.code === '23505') return tell('Já existe uma entrada em aberto para esse documento.', true);
     if (error) return tell('Não foi possível registrar a entrada. Confira os campos e tente novamente.', true);
@@ -438,6 +456,57 @@ form.onsubmit = async event => {
   }
 };
 
+function setSelectedVisitor(visit) {
+  selectedVisitor = visit;
+  clearTimeout(visitorTimer);
+  visitorRevision++;
+  byId('visitorMatches').replaceChildren();
+  byId('visitorSearchStatus').textContent = '';
+  byId('visitorChoice').hidden = !visit;
+  byId('newVisitorFields').hidden = Boolean(visit);
+  byId('name').readOnly = Boolean(visit);
+  for (const id of ['documentType','document','phone']) byId(id).disabled = Boolean(visit);
+  byId('selectedVisitorLabel').textContent = visit ? 'Cadastro existente · Documento final ' + visit.documento_final : '';
+  if (visit) byId('name').value = visit.nome;
+}
+byId('clearVisitor').onclick = () => {
+  setSelectedVisitor(null);
+  for (const id of ['name','documentType','document','phone']) byId(id).value = '';
+  byId('name').focus();
+};
+byId('name').oninput = event => {
+  const name = event.currentTarget.value.trim();
+  const results = byId('visitorMatches');
+  const status = byId('visitorSearchStatus');
+  clearTimeout(visitorTimer);
+  const revision = ++visitorRevision;
+  results.replaceChildren();
+  status.textContent = '';
+  if (name.length < 3 || !profile || selectedVisitor) return;
+  visitorTimer = setTimeout(async () => {
+    const {data,error} = await client.rpc('guarda_buscar_visitantes', {p_nome:name});
+    if (revision !== visitorRevision || !profile) return;
+    if (error) {
+      status.textContent = 'A busca está indisponível. Você pode preencher os dados manualmente.';
+      return;
+    }
+    status.textContent = data.length ? 'Confira o nome e o final do documento antes de selecionar.' : 'Nenhum cadastro encontrado para este nome.';
+    for (const visit of data) {
+      const row = document.createElement('li');
+      const info = document.createElement('span');
+      info.textContent = visit.nome + ' · Documento final ' + visit.documento_final +
+        (visit.em_aberto ? ' · Já está na unidade' : '');
+      row.append(info);
+      if (!visit.em_aberto) {
+        addButton(row, 'Usar cadastro', () => {
+          setSelectedVisitor(visit);
+          byId('reason').focus();
+        }).setAttribute('aria-label', 'Usar cadastro de ' + visit.nome + ', documento final ' + visit.documento_final);
+      }
+      results.append(row);
+    }
+  }, 275);
+};
 function addButton(parent, label, onClick) {
   const button = document.createElement('button');
   button.type = 'button';
