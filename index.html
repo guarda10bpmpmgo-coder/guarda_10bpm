@@ -84,6 +84,12 @@ body:not(.login-page){background:#edf2f8;color:#172945}
   #submit{width:100%}
 }
 </style>
+<style>
+#adminUsers dialog{border:1px solid #a3b6ce;border-radius:12px;max-width:min(30rem,92vw);padding:1.25rem;color:#172945}
+#adminUsers dialog::backdrop{background:#10244188}
+#adminUsers dialog label,#changePassword label{margin-top:.7rem}
+#temporaryValue{font-family:ui-monospace,monospace}
+</style>
 <body class="login-page">
 <header id="systemHeader" hidden>
 <div class="system-brand">
@@ -113,7 +119,13 @@ body:not(.login-page){background:#edf2f8;color:#172945}
 <div class="actions"><button class="primary" id="requestAccess">Enviar solicitação</button></div>
 <p id="requestMessage" role="status"></p>
 </form>
-<div class="login-links">
+<form id="changePassword" hidden>
+<label>Senha temporária <input name="temporaria" type="password" autocomplete="current-password" required></label>
+<label>Nova senha <input name="senha" type="password" minlength="10" maxlength="72" autocomplete="new-password" required></label>
+<label>Confirme a nova senha <input name="confirmacao" type="password" autocomplete="new-password" required></label>
+<div class="actions"><button class="primary" id="savePassword">Trocar senha</button><button type="button" id="cancelPassword">Voltar ao login</button></div>
+<p id="changeMessage" role="status"></p></form>
+<div class="login-links" id="loginLinks">
   <button type="button" id="switchRequest">Solicitar acesso</button>
 </div>
 </div></section>
@@ -126,6 +138,16 @@ body:not(.login-page){background:#edf2f8;color:#172945}
 <div class="actions"><button class="primary" id="saveOperator">Salvar nome</button></div>
 <p id="operatorMessage" role="status"></p></form></section>
 <section id="requestsSection" hidden><h2>Solicitações de acesso</h2><ul id="requests"></ul><p id="requestsMessage" role="status"></p></section>
+<section id="adminUsers" hidden>
+<h2>Administrador · Usuários</h2>
+<p id="usersMessage" role="status"></p><ul id="usersList"></ul><div class="actions" id="usersPages"></div>
+<dialog id="temporaryDialog">
+<h2>Senha temporária</h2>
+<p>Entregue esta senha apenas ao titular da conta. Ela vale por até 24 horas.</p>
+<label>Senha gerada <input id="temporaryValue" readonly></label>
+<div class="actions"><button type="button" id="closeTemporary">Fechar</button></div>
+</dialog>
+</section>
 <section id="entrySection" hidden>
 <h2>Registrar entrada</h2>
 <form id="entry">
@@ -193,6 +215,7 @@ const dateFormat = new Intl.DateTimeFormat('pt-BR', {dateStyle:'short',timeStyle
 const statuses = {inside:{page:0, revision:0}, history:{page:0, revision:0}};
 let client, session, profile, stream, operatorName;
 let photo = '', cameraRevision = 0, photoRevision = 0;
+let usersPage = 0, usersRevision = 0;
 let photoLoading = false, saving = false, authRevision = 0, searchTimer;
 let uploadedPhoto;
 const objectUrls = new Set();
@@ -528,7 +551,10 @@ async function loadList(id) {
 function refreshLists() {
   loadList('inside');
   loadList('history');
-  if (profile === 'administrador') loadRequests();
+  if (profile === 'administrador') {
+    loadRequests();
+    loadUsers();
+  }
 }
 byId('refresh').onclick = () => {
   byId('listMessage').textContent = '';
@@ -542,6 +568,9 @@ byId('search').oninput = () => {
 };
 
 function showLogin(message) {
+  byId('changePassword').hidden = true;
+  byId('loginLinks').hidden = false;
+  if (byId('accessRequestForm').hidden) byId('loginForm').hidden = false;
   document.body.classList.add('login-page');
   byId('systemHeader').hidden = true;
   byId('app').hidden = true;
@@ -558,6 +587,14 @@ async function useSession(nextSession) {
   const revision = ++authRevision;
   session = nextSession;
   profile = undefined;
+  usersPage = 0;
+  usersRevision++;
+  byId('adminUsers').hidden = true;
+  byId('usersList').replaceChildren();
+  byId('usersPages').replaceChildren();
+  byId('usersMessage').textContent = '';
+  byId('temporaryValue').value = '';
+  if (byId('temporaryDialog').open) byId('temporaryDialog').close();
   operatorName = undefined;
   byId('requestsSection').hidden = true;
   byId('requests').replaceChildren();
@@ -580,6 +617,20 @@ async function useSession(nextSession) {
   if (revision !== authRevision) return;
   const profileLabels = {guarda:'Guarda', consulta:'Consulta', administrador:'Administrador'};
   if (error || !Object.hasOwn(profileLabels, data)) {
+    if (!error) {
+      const reset = await client.rpc('guarda_minha_redefinicao');
+      if (revision !== authRevision) return;
+      if (!reset.error && reset.data) {
+        byId('loginForm').hidden = true;
+        byId('accessRequestForm').hidden = true;
+        byId('loginLinks').hidden = true;
+        byId('changePassword').reset();
+        byId('changePassword').hidden = false;
+        byId('changeMessage').textContent = '';
+        byId('loginHelp').textContent = 'Crie uma nova senha para continuar.';
+        return;
+      }
+    }
     await client.auth.signOut({scope:'local'});
     session = undefined;
     showLogin(error ? 'O serviço está indisponível. Tente novamente.' :
@@ -594,6 +645,7 @@ async function useSession(nextSession) {
   byId('systemHeader').hidden = false;
   byId('app').hidden = false;
   byId('requestsSection').hidden = profile !== 'administrador';
+  byId('adminUsers').hidden = profile !== 'administrador';
   const operator = await client.rpc('guarda_definir_meu_nome', {p_nome:null});
   if (revision !== authRevision) return;
   operatorName = operator.data || undefined;
@@ -620,7 +672,10 @@ async function loadRequests() {
       button.disabled = true;
       const approval = await client.rpc('guarda_aprovar_acesso', {p_id:request.usuario_id});
       if (revision !== authRevision) return;
-      if (!approval.error) loadRequests();
+      if (!approval.error) {
+        loadRequests();
+        loadUsers();
+      }
       else {
         button.disabled = false;
         byId('requestsMessage').textContent = 'Não foi possível aprovar essa conta.';
@@ -629,6 +684,104 @@ async function loadRequests() {
     list.append(row);
   }
 }
+async function passwordAction(body) {
+  const {data} = await client.auth.getSession();
+  if (!data?.session) return {erro:'Entre novamente no sistema.'};
+  try {
+    const response = await fetch('/api/solicitar-acesso', {
+      method:'POST', headers:{
+        'Content-Type':'application/json', Authorization:'Bearer ' + data.session.access_token
+      }, body:JSON.stringify(body)
+    });
+    return await response.json();
+  } catch {
+    return {erro:'Não foi possível conectar ao sistema.'};
+  }
+}
+async function loadUsers() {
+  const revision = ++usersRevision;
+  const {data,error} = await client.rpc('guarda_gerenciar_usuarios', {p_offset:usersPage * 50});
+  if (revision !== usersRevision || profile !== 'administrador') return;
+  const list = byId('usersList');
+  const pages = byId('usersPages');
+  list.replaceChildren();
+  pages.replaceChildren();
+  byId('usersMessage').textContent = error ? 'Não foi possível carregar os usuários.' :
+    (data.length ? '' : 'Nenhum usuário nesta página.');
+  if (error) return;
+  for (const user of data) {
+    const item = document.createElement('li');
+    const detail = document.createElement('div');
+    const title = document.createElement('strong');
+    title.textContent = user.nome;
+    const summary = document.createElement('p');
+    summary.textContent = [user.perfil,user.situacao,user.cpf_final && 'CPF final ' + user.cpf_final].filter(Boolean).join(' · ');
+    detail.append(title,summary);
+    item.append(detail);
+    if (user.id !== session.user.id && user.situacao !== 'Excluído') {
+      const actions = document.createElement('div');
+      actions.className = 'actions';
+      if (user.perfil && user.cpf_final) addButton(actions,'Redefinir senha', async () => {
+        if (!window.confirm('Redefinir a senha de ' + user.nome + '? A senha atual deixará de funcionar.')) return;
+        const current = authRevision;
+        const result = await passwordAction({acao:'redefinir', usuario_id:user.id});
+        if (current !== authRevision || profile !== 'administrador') return;
+        if (result.senha_temporaria) {
+          byId('temporaryValue').value = result.senha_temporaria;
+          byId('temporaryDialog').showModal();
+          loadUsers();
+        } else byId('usersMessage').textContent = result.erro || 'Não foi possível gerar uma senha.';
+      });
+      addButton(actions,'Excluir usuário', async () => {
+        if (!window.confirm('Excluir o acesso de ' + user.nome + '? Os registros anteriores serão preservados.')) return;
+        const current = authRevision;
+        const {data,error} = await client.rpc('guarda_excluir_usuario', {p_id:user.id});
+        if (current !== authRevision || profile !== 'administrador') return;
+        if (error || !data) byId('usersMessage').textContent = 'Não foi possível excluir este usuário.';
+        else {
+          loadUsers();
+          loadRequests();
+        }
+      });
+      item.append(actions);
+    }
+    list.append(item);
+  }
+  if (usersPage) addButton(pages,'Anterior', () => {usersPage--; loadUsers();});
+  if (data.length === 50) addButton(pages,'Próxima', () => {usersPage++; loadUsers();});
+}
+byId('closeTemporary').onclick = () => byId('temporaryDialog').close();
+byId('temporaryDialog').onclose = () => {byId('temporaryValue').value = '';};
+byId('cancelPassword').onclick = async () => {
+  await client.auth.signOut({scope:'local'});
+  await useSession(null);
+  switchLogin(false);
+};
+byId('changePassword').onsubmit = async event => {
+  event.preventDefault();
+  const {temporaria,senha,confirmacao} = Object.fromEntries(new FormData(event.currentTarget));
+  const status = byId('changeMessage');
+  if (senha !== confirmacao) {
+    status.textContent = 'A confirmação deve ser igual à nova senha.';
+    return;
+  }
+  const button = byId('savePassword');
+  button.disabled = true;
+  try {
+    const result = await passwordAction({acao:'trocar',temporaria,senha});
+    if (!result.ok) {
+      status.textContent = result.erro || 'Não foi possível trocar a senha.';
+      return;
+    }
+    byId('changePassword').reset();
+    await client.auth.signOut({scope:'local'});
+    await useSession(null);
+    switchLogin(false);
+    showLogin('Senha alterada. Entre com seu CPF e a nova senha.');
+  } finally {
+    button.disabled = false;
+  }
+};
 function showOperatorControls() {
   byId('operatorSection').hidden = Boolean(operatorName);
   byId('entrySection').hidden = !operatorName;
