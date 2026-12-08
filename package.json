@@ -1,0 +1,8 @@
+{
+  "name": "guarda-10bpm",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@supabase/supabase-js": "2.87.1"
+  }
+}

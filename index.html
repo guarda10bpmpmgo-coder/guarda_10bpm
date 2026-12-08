@@ -26,6 +26,12 @@
 #loginForm :focus-visible{outline:3px solid #3b75b9;outline-offset:3px}
 #loginMessage{color:#4f5f77;font-size:.88rem;margin-top:.85rem}
 #loginMessage:empty{display:none}
+#accessRequestForm label{margin-top:.55rem}
+#accessRequestForm input{min-height:42px}
+#requestMessage,#operatorMessage,#requestsMessage{margin-top:.65rem}
+.login-links{display:flex;gap:1rem;flex-wrap:wrap;margin-top:1rem}
+.login-links button{font-size:.87rem;color:#173759;border-color:#bcc8d8}
+#operatorForm .actions{margin-bottom:0}
 @media(max-width:680px){
   .login-page main{padding:1rem}
   #login{grid-template-columns:1fr;border-radius:16px;max-width:28rem}
@@ -47,15 +53,34 @@
 </div>
 <div class="login-panel">
 <h2>Entrar no sistema</h2>
-<p>Use o e-mail e a senha da sua conta autorizada.</p>
+<p id="loginHelp">Entre com o CPF e a senha da sua conta aprovada.</p>
 <form id="loginForm"><div class="grid">
-<label>E-mail <input id="email" type="email" autocomplete="username" required></label>
+<label><span id="loginIdentifierLabel">CPF</span> <input id="email" type="text" inputmode="numeric" autocomplete="username" maxlength="14" required></label>
 <label>Senha <input id="password" type="password" autocomplete="current-password" required></label>
 </div><div class="actions"><button class="primary" id="signIn" disabled>Entrar</button></div>
 <p id="loginMessage" role="status">Carregando…</p></form>
+<form id="accessRequestForm" hidden>
+<label>Nome completo <input name="nome" maxlength="120" autocomplete="name" required></label>
+<label>CPF <input name="cpf" inputmode="numeric" maxlength="14" required></label>
+<label>RG <input name="rg" maxlength="25" required></label>
+<label>Crie uma senha <input name="senha" type="password" minlength="10" maxlength="72" autocomplete="new-password" required></label>
+<div class="actions"><button class="primary" id="requestAccess">Enviar solicitação</button></div>
+<p id="requestMessage" role="status"></p>
+</form>
+<div class="login-links">
+  <button type="button" id="switchRequest">Solicitar acesso</button>
+  <button type="button" id="switchLegacy">Entrar com conta antiga</button>
+</div>
 </div></section>
 <div id="app" hidden style="display:grid;gap:1rem">
 <section><div class="actions" style="margin:0;align-items:center"><strong id="profile"></strong><button id="refresh">Atualizar registros</button><button id="signOut">Sair da conta</button></div><p id="listMessage" role="status"></p></section>
+<section id="operatorSection" hidden><h2>Identificação do operador</h2>
+<p>Informe seu nome completo para identificar os seus lançamentos no histórico.</p>
+<form id="operatorForm">
+<label>Nome completo <input id="operatorName" maxlength="120" autocomplete="name" required></label>
+<div class="actions"><button class="primary" id="saveOperator">Salvar nome</button></div>
+<p id="operatorMessage" role="status"></p></form></section>
+<section id="requestsSection" hidden><h2>Solicitações de acesso</h2><ul id="requests"></ul><p id="requestsMessage" role="status"></p></section>
 <section id="entrySection" hidden><h2>Nova entrada</h2>
 <form id="entry">
 <div class="grid">
@@ -97,7 +122,8 @@ const submit = byId('submit');
 const maxPhotoBytes = 50000;
 const dateFormat = new Intl.DateTimeFormat('pt-BR', {dateStyle:'short',timeStyle:'short', timeZone:'America/Sao_Paulo'});
 const statuses = {inside:{page:0, revision:0}, history:{page:0, revision:0}};
-let client, session, profile, stream;
+let client, session, profile, stream, operatorName;
+let legacyLogin = false;
 let photo = '', cameraRevision = 0, photoRevision = 0;
 let photoLoading = false, saving = false, authRevision = 0, searchTimer;
 let uploadedPhoto;
@@ -109,7 +135,7 @@ function tell(message, error = false) {
   status.classList.toggle('error', error);
 }
 function updateSubmit() {
-  submit.disabled = profile !== 'guarda' || photoLoading || saving;
+  submit.disabled = !operatorName || photoLoading || saving;
 }
 function resetForm() {
   stopCamera();
@@ -330,7 +356,11 @@ function renderList(id, rows) {
       [row.documento,row.motivo,row.destino].filter(Boolean).join(' · '),
       'Entrada ' + dateFormat.format(new Date(row.entrada_em))
     ];
-    if (row.saida_em) lines.push('Saída ' + dateFormat.format(new Date(row.saida_em)));
+    lines.push('Entrada registrada por ' + (row.entrada_operador || 'Operador não identificado'));
+    if (row.saida_em) {
+      lines.push('Saída ' + dateFormat.format(new Date(row.saida_em)));
+      lines.push('Saída registrada por ' + (row.saida_operador || 'Operador não identificado'));
+    }
     if (row.telefone) lines.push('Telefone ' + row.telefone);
     if (row.veiculo || row.placa) {
       lines.push([row.veiculo && 'Veículo ' + row.veiculo, row.placa && 'Placa ' + row.placa]
@@ -364,7 +394,7 @@ function renderList(id, rows) {
         }
       });
     }
-    if (id === 'inside' && profile === 'guarda') {
+    if (id === 'inside' && operatorName) {
       const button = addButton(item, 'Registrar saída', async () => {
         button.disabled = true;
         const revision = authRevision;
@@ -415,7 +445,7 @@ async function loadList(id) {
   if (!profile) return;
   const state = statuses[id];
   const revision = ++state.revision;
-  const {data,error} = await client.rpc('guarda_listar_visitas_v3', {
+  const {data,error} = await client.rpc('guarda_listar_visitas_v4', {
     p_abertas:id === 'inside', p_busca:id === 'history' ? byId('search').value : '',
     p_pagina:state.page
   });
@@ -430,6 +460,7 @@ async function loadList(id) {
 function refreshLists() {
   loadList('inside');
   loadList('history');
+  if (profile === 'administrador') loadRequests();
 }
 byId('refresh').onclick = () => {
   byId('listMessage').textContent = '';
@@ -459,6 +490,13 @@ async function useSession(nextSession) {
   const revision = ++authRevision;
   session = nextSession;
   profile = undefined;
+  operatorName = undefined;
+  byId('requestsSection').hidden = true;
+  byId('requests').replaceChildren();
+  byId('requestsMessage').textContent = '';
+  byId('operatorSection').hidden = true;
+  byId('operatorForm').reset();
+  byId('operatorMessage').textContent = '';
   for (const id of Object.keys(statuses)) {
     statuses[id].page = 0;
     statuses[id].revision++;
@@ -476,7 +514,8 @@ async function useSession(nextSession) {
   if (error || !Object.hasOwn(profileLabels, data)) {
     await client.auth.signOut({scope:'local'});
     session = undefined;
-    showLogin('Conta sem perfil de acesso ou indisponível. Confira a configuração no Supabase.');
+    showLogin(error ? 'O serviço está indisponível. Tente novamente.' :
+      'Conta aguardando aprovação. Procure o administrador da guarda.');
     return;
   }
   profile = data;
@@ -486,23 +525,143 @@ async function useSession(nextSession) {
   document.body.classList.remove('login-page');
   byId('systemHeader').hidden = false;
   byId('app').hidden = false;
-  byId('entrySection').hidden = profile !== 'guarda';
-  updateSubmit();
+  byId('requestsSection').hidden = profile !== 'administrador';
+  const operator = await client.rpc('guarda_definir_meu_nome', {p_nome:null});
+  if (revision !== authRevision) return;
+  operatorName = operator.data || undefined;
+  showOperatorControls();
   refreshLists();
 }
 
+async function loadRequests() {
+  const revision = authRevision;
+  const {data,error} = await client.rpc('guarda_solicitacoes_pendentes');
+  if (revision !== authRevision || profile !== 'administrador') return;
+  const list = byId('requests');
+  list.replaceChildren();
+  byId('requestsMessage').textContent = error ? 'Não foi possível carregar as solicitações.' :
+    (data.length ? '' : 'Nenhuma solicitação pendente.');
+  if (error) return;
+  for (const request of data) {
+    const row = document.createElement('li');
+    const detail = document.createElement('p');
+    detail.textContent = request.nome + ' · CPF ' + request.cpf + ' · RG ' + request.rg;
+    row.append(detail);
+    const button = addButton(row, 'Aprovar acesso', async () => {
+      if (!window.confirm('Você conferiu a identidade de ' + request.nome + '? A aprovação permite consultar e registrar visitas.')) return;
+      button.disabled = true;
+      const approval = await client.rpc('guarda_aprovar_acesso', {p_id:request.usuario_id});
+      if (revision !== authRevision) return;
+      if (!approval.error) loadRequests();
+      else {
+        button.disabled = false;
+        byId('requestsMessage').textContent = 'Não foi possível aprovar essa conta.';
+      }
+    });
+    list.append(row);
+  }
+}
+function showOperatorControls() {
+  byId('operatorSection').hidden = Boolean(operatorName);
+  byId('entrySection').hidden = !operatorName;
+  updateSubmit();
+}
+byId('operatorForm').onsubmit = async event => {
+  event.preventDefault();
+  const revision = authRevision;
+  const name = byId('operatorName').value.trim();
+  if (!/\s/.test(name)) {
+    byId('operatorMessage').textContent = 'Informe seu nome completo.';
+    return;
+  }
+  byId('saveOperator').disabled = true;
+  try {
+    const {data,error} = await client.rpc('guarda_definir_meu_nome', {p_nome:name});
+    if (revision !== authRevision) return;
+    if (error || !data) {
+      byId('operatorMessage').textContent = 'Não foi possível salvar o nome.';
+      return;
+    }
+    operatorName = data;
+    showOperatorControls();
+    refreshLists();
+  } finally {
+    byId('saveOperator').disabled = false;
+  }
+};
+function switchLogin(requesting, legacy = false) {
+  legacyLogin = legacy;
+  byId('accessRequestForm').hidden = !requesting;
+  byId('loginForm').hidden = requesting;
+  byId('switchRequest').textContent = requesting ? 'Voltar ao login' : 'Solicitar acesso';
+  byId('switchLegacy').hidden = requesting;
+  byId('switchLegacy').textContent = legacy ? 'Entrar com CPF' : 'Entrar com conta antiga';
+  byId('loginHelp').textContent = requesting ? 'Preencha os dados e aguarde a aprovação.' :
+    (legacy ? 'Use o e-mail e a senha da conta já cadastrada.' : 'Entre com o CPF e a senha da sua conta aprovada.');
+  byId('loginIdentifierLabel').textContent = legacy ? 'E-mail' : 'CPF';
+  const identifier = byId('email');
+  identifier.type = legacy ? 'email' : 'text';
+  identifier.inputMode = legacy ? 'email' : 'numeric';
+  identifier.maxLength = legacy ? 254 : 14;
+  identifier.value = '';
+  byId('password').value = '';
+  byId('loginMessage').textContent = '';
+}
+byId('switchRequest').onclick = () => switchLogin(byId('accessRequestForm').hidden);
+byId('switchLegacy').onclick = () => switchLogin(false, !legacyLogin);
+byId('accessRequestForm').onsubmit = async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const body = Object.fromEntries(new FormData(form));
+  byId('requestAccess').disabled = true;
+  byId('requestMessage').textContent = 'Enviando…';
+  try {
+    const response = await fetch('/api/solicitar-acesso', {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)
+    });
+    const result = await response.json();
+    if (response.ok) form.reset();
+    byId('requestMessage').textContent = response.ok ? 'Solicitação recebida. Aguarde a aprovação da guarda.' : result.erro;
+  } catch {
+    byId('requestMessage').textContent = 'Não foi possível enviar. Verifique a conexão e tente novamente.';
+  } finally {
+    byId('requestAccess').disabled = false;
+  }
+};
 byId('loginForm').onsubmit = async event => {
   event.preventDefault();
   byId('signIn').disabled = true;
   byId('loginMessage').textContent = 'Entrando…';
   try {
-    const {data,error} = await client.auth.signInWithPassword({
-      email:byId('email').value.trim(), password:byId('password').value
-    });
+    const identifier = byId('email').value.trim();
+    const cpf = identifier.replace(/[.\s-]/g, '');
+    if (!legacyLogin && !/^\d{11}$/.test(cpf)) {
+      byId('loginMessage').textContent = 'Informe um CPF com 11 dígitos.';
+      return;
+    }
+    const password = byId('password').value;
+    let result;
+    if (legacyLogin) {
+      result = await client.auth.signInWithPassword({email:identifier,password});
+    } else {
+      const response = await fetch('/api/solicitar-acesso', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({acao:'entrar',cpf,senha:password})
+      });
+      const data = await response.json();
+      if (!response.ok) return showLogin(data.erro || 'Não foi possível entrar.');
+      result = await client.auth.setSession({
+        access_token:data.access_token, refresh_token:data.refresh_token
+      });
+    }
+    const {data,error} = result;
     byId('password').value = '';
-    if (error) showLogin('Não foi possível entrar. Confira o e-mail, a senha e a conexão.');
+    if (error) showLogin('Não foi possível entrar. Confira seus dados de acesso e tente novamente.');
     else await useSession(data.session);
+  } catch {
+    showLogin('Não foi possível conectar ao sistema. Tente novamente.');
   } finally {
+    byId('password').value = '';
     byId('signIn').disabled = false;
   }
 };
