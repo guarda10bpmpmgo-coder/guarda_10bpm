@@ -41,9 +41,55 @@
   .login-brand h1{font-size:2rem}
   .login-panel{padding:1.6rem 1.35rem}
 }
+
+body:not(.login-page){background:#edf2f8;color:#172945}
+#systemHeader{background:#102441;border-bottom:3px solid #e6b73e;padding:1.25rem max(1rem,calc((100vw - 960px)/2))}
+.system-brand{display:flex;align-items:center;gap:1rem}
+.system-brand img{width:54px;height:54px;background:none;flex:none}
+.system-brand h1{font-size:clamp(1.35rem,3vw,1.875rem);line-height:1.15;letter-spacing:-.025em}
+.system-brand p{margin:0 0 .28rem;color:#f6d36c;font-size:.73rem;font-weight:750;letter-spacing:.09em;text-transform:uppercase}
+#app section{border-color:#d7e1ee;box-shadow:0 4px 14px #143a6710;border-radius:16px}
+#app h2{color:#163a64;font-size:1.2rem}
+#app button{border-color:#9eb3cc;color:#173b65}
+#app button.primary{color:#fff;background:#174a7e;border-color:#174a7e}
+#app button.primary:hover:not(:disabled){background:#123b66}
+#app input{border-color:#a3b6ce;color:#172945}
+#app :focus-visible{outline:3px solid #2a69a9;outline-offset:3px}
+#app li{border-color:#dce6f2}
+#profile{color:#163a64}
+#entrySection{padding:clamp(1rem,3.2vw,1.75rem)}
+#entrySection > h2{font-size:clamp(1.35rem,2.7vw,1.7rem);margin-bottom:1.3rem}
+#entry{display:grid;grid-template-columns:1fr 1fr;gap:1rem}
+.entry-group{border:1px solid #d7e2f0;border-radius:12px;min-width:0;margin:0;padding:1rem;background:#f7faff}
+.entry-group legend{color:#173b65;font-size:.95rem;font-weight:750;padding:0 .5rem;margin-left:-.12rem;background:#fff;border-radius:6px;border-left:3px solid #e6b73e}
+.entry-full{grid-column:1/-1}
+.entry-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.85rem}
+.entry-fields label,.entry-file{font-size:.9rem}
+.entry-fields input,.entry-file input{background:#fff;min-height:42px}
+.entry-stack{grid-template-columns:minmax(0,1fr)}
+.entry-photo{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:1rem}
+.entry-photo .actions{margin:0 0 .65rem}
+.entry-photo small{display:block;margin-top:.5rem;color:#405674}
+.entry-preview{display:flex;gap:.65rem;flex-wrap:wrap;align-items:flex-start}
+.entry-preview:has(> [hidden] + [hidden]){display:none}
+#photoPreview,#camera{border:1px solid #d7e2f0;background:#e7eff9}
+.entry-footer{border-top:1px solid #dce6f2;padding-top:1rem;display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:.8rem}
+.entry-footer p{margin:0!important}
+.entry-footer p:empty{display:none}
+.entry-footer small{display:block;margin-top:.35rem}
+#submit{min-height:44px;padding-inline:1.15rem}
+@media(max-width:680px){
+  #entry,.entry-fields,.entry-photo{grid-template-columns:minmax(0,1fr)}
+  .entry-footer{display:grid}
+  #submit{width:100%}
+}
 </style>
 <body class="login-page">
-<header id="systemHeader" hidden><h1>Registro de Entrada e Saída 10º BPM</h1><p>Cadastro de visitantes e controle de entradas e saídas</p></header>
+<header id="systemHeader" hidden>
+<div class="system-brand">
+<img src="./brasao-10bpm.png" alt="" width="54" height="54">
+<div><p>10º BPM · Batalhão Alvorada</p><h1>Controle de entrada e saída</h1></div>
+</div></header>
 <main>
 <section id="login">
 <div class="login-brand">
@@ -55,7 +101,7 @@
 <h2>Entrar no sistema</h2>
 <p id="loginHelp">Entre com o CPF e a senha da sua conta aprovada.</p>
 <form id="loginForm"><div class="grid">
-<label><span id="loginIdentifierLabel">CPF</span> <input id="email" type="text" inputmode="numeric" autocomplete="username" maxlength="14" required></label>
+<label>CPF <input id="loginCpf" type="text" inputmode="numeric" autocomplete="username" maxlength="14" required></label>
 <label>Senha <input id="password" type="password" autocomplete="current-password" required></label>
 </div><div class="actions"><button class="primary" id="signIn" disabled>Entrar</button></div>
 <p id="loginMessage" role="status">Carregando…</p></form>
@@ -69,7 +115,6 @@
 </form>
 <div class="login-links">
   <button type="button" id="switchRequest">Solicitar acesso</button>
-  <button type="button" id="switchLegacy">Entrar com conta antiga</button>
 </div>
 </div></section>
 <div id="app" hidden style="display:grid;gap:1rem">
@@ -81,30 +126,54 @@
 <div class="actions"><button class="primary" id="saveOperator">Salvar nome</button></div>
 <p id="operatorMessage" role="status"></p></form></section>
 <section id="requestsSection" hidden><h2>Solicitações de acesso</h2><ul id="requests"></ul><p id="requestsMessage" role="status"></p></section>
-<section id="entrySection" hidden><h2>Nova entrada</h2>
+<section id="entrySection" hidden>
+<h2>Registrar entrada</h2>
 <form id="entry">
-<div class="grid">
-<label>Nome completo <input id="name" required maxlength="120" autocomplete="off"></label>
+<fieldset class="entry-group entry-full">
+<legend>Identificação do visitante</legend>
+<div class="entry-fields">
+<label class="entry-full">Nome completo <input id="name" required maxlength="120" autocomplete="off"></label>
 <label>Documento de identificação <input id="document" required maxlength="50" placeholder="Tipo e número" autocomplete="off"></label>
 <label>Telefone (opcional) <input id="phone" type="tel" maxlength="25" placeholder="(00) 00000-0000" autocomplete="off"></label>
+</div>
+</fieldset>
+<fieldset class="entry-group">
+<legend>Dados da visita</legend>
+<div class="entry-fields entry-stack">
 <label>Motivo da visita <input id="reason" required maxlength="160"></label>
 <label>Setor ou pessoa de destino (opcional) <input id="destination" maxlength="100"></label>
+</div>
+</fieldset>
+<fieldset class="entry-group">
+<legend>Veículo</legend>
+<div class="entry-fields entry-stack">
 <label>Veículo (opcional) <input id="vehicle" maxlength="60" placeholder="Ex.: carro, moto ou modelo"></label>
 <label>Placa (opcional) <input id="plate" maxlength="18" placeholder="Ex.: ABC1D23" autocapitalize="characters" autocomplete="off" spellcheck="false"></label>
 </div>
+</fieldset>
+<fieldset class="entry-group entry-full">
+<legend>Foto do visitante</legend>
+<div class="entry-photo">
+<div>
 <div class="actions">
 <button type="button" id="openCamera">Usar câmera</button>
 <button type="button" id="capture" hidden>Tirar foto</button>
 <button type="button" id="closeCamera" hidden>Fechar câmera</button>
 <button type="button" id="remove" hidden>Remover foto</button>
 </div>
-<label>Ou anexar uma foto (opcional) <input type="file" id="file" accept="image/jpeg,image/png,image/webp"></label>
+<label class="entry-file">Ou anexar uma foto (opcional) <input type="file" id="file" accept="image/jpeg,image/png,image/webp"></label>
 <small id="photoStatus">Nenhuma foto selecionada. As fotos são reduzidas a até 50 KB ao anexar ou capturar.</small>
+</div>
+<div class="entry-preview">
 <video id="camera" autoplay playsinline muted hidden></video>
 <img id="photoPreview" alt="Prévia da foto do visitante" hidden>
-<div class="actions"><button class="primary" id="submit" disabled>Registrar entrada</button></div>
-<p id="message" role="status"></p>
-<small>Use dados fictícios durante o piloto.</small>
+</div>
+</div>
+</fieldset>
+<div class="entry-footer entry-full">
+<div><p id="message" role="status"></p><small>Use dados fictícios durante o piloto.</small></div>
+<button class="primary" id="submit" disabled>Registrar entrada</button>
+</div>
 </form></section>
 <section><h2>Pessoas na unidade <span id="count"></span></h2><ul id="inside"></ul><div class="actions" id="insidePages"></div></section>
 <section><h2>Histórico de saídas</h2><label><span id="searchLabel">Buscar por nome</span> <input id="search" type="search"></label><ul id="history"></ul><div class="actions" id="historyPages"></div></section>
@@ -123,7 +192,6 @@ const maxPhotoBytes = 50000;
 const dateFormat = new Intl.DateTimeFormat('pt-BR', {dateStyle:'short',timeStyle:'short', timeZone:'America/Sao_Paulo'});
 const statuses = {inside:{page:0, revision:0}, history:{page:0, revision:0}};
 let client, session, profile, stream, operatorName;
-let legacyLogin = false;
 let photo = '', cameraRevision = 0, photoRevision = 0;
 let photoLoading = false, saving = false, authRevision = 0, searchTimer;
 let uploadedPhoto;
@@ -589,26 +657,17 @@ byId('operatorForm').onsubmit = async event => {
     byId('saveOperator').disabled = false;
   }
 };
-function switchLogin(requesting, legacy = false) {
-  legacyLogin = legacy;
+function switchLogin(requesting) {
   byId('accessRequestForm').hidden = !requesting;
   byId('loginForm').hidden = requesting;
   byId('switchRequest').textContent = requesting ? 'Voltar ao login' : 'Solicitar acesso';
-  byId('switchLegacy').hidden = requesting;
-  byId('switchLegacy').textContent = legacy ? 'Entrar com CPF' : 'Entrar com conta antiga';
   byId('loginHelp').textContent = requesting ? 'Preencha os dados e aguarde a aprovação.' :
-    (legacy ? 'Use o e-mail e a senha da conta já cadastrada.' : 'Entre com o CPF e a senha da sua conta aprovada.');
-  byId('loginIdentifierLabel').textContent = legacy ? 'E-mail' : 'CPF';
-  const identifier = byId('email');
-  identifier.type = legacy ? 'email' : 'text';
-  identifier.inputMode = legacy ? 'email' : 'numeric';
-  identifier.maxLength = legacy ? 254 : 14;
-  identifier.value = '';
+    'Entre com o CPF e a senha da sua conta aprovada.';
+  byId('loginCpf').value = '';
   byId('password').value = '';
   byId('loginMessage').textContent = '';
 }
 byId('switchRequest').onclick = () => switchLogin(byId('accessRequestForm').hidden);
-byId('switchLegacy').onclick = () => switchLogin(false, !legacyLogin);
 byId('accessRequestForm').onsubmit = async event => {
   event.preventDefault();
   const form = event.currentTarget;
@@ -633,28 +692,22 @@ byId('loginForm').onsubmit = async event => {
   byId('signIn').disabled = true;
   byId('loginMessage').textContent = 'Entrando…';
   try {
-    const identifier = byId('email').value.trim();
+    const identifier = byId('loginCpf').value.trim();
     const cpf = identifier.replace(/[.\s-]/g, '');
-    if (!legacyLogin && !/^\d{11}$/.test(cpf)) {
+    if (!/^\d{11}$/.test(cpf)) {
       byId('loginMessage').textContent = 'Informe um CPF com 11 dígitos.';
       return;
     }
     const password = byId('password').value;
-    let result;
-    if (legacyLogin) {
-      result = await client.auth.signInWithPassword({email:identifier,password});
-    } else {
-      const response = await fetch('/api/solicitar-acesso', {
-        method:'POST', headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({acao:'entrar',cpf,senha:password})
-      });
-      const data = await response.json();
-      if (!response.ok) return showLogin(data.erro || 'Não foi possível entrar.');
-      result = await client.auth.setSession({
-        access_token:data.access_token, refresh_token:data.refresh_token
-      });
-    }
-    const {data,error} = result;
+    const response = await fetch('/api/solicitar-acesso', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({acao:'entrar',cpf,senha:password})
+    });
+    const login = await response.json();
+    if (!response.ok) return showLogin(login.erro || 'Não foi possível entrar.');
+    const {data,error} = await client.auth.setSession({
+      access_token:login.access_token, refresh_token:login.refresh_token
+    });
     byId('password').value = '';
     if (error) showLogin('Não foi possível entrar. Confira seus dados de acesso e tente novamente.');
     else await useSession(data.session);
