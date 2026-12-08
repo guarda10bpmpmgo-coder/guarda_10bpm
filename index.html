@@ -153,7 +153,7 @@ body:not(.login-page){background:#edf2f8;color:#172945}
 <section id="adminDestinations"><h2>Destinos</h2>
 <form id="destinationForm">
 <label>Nome do destino <input id="destinationName" minlength="2" maxlength="100" required></label>
-<div class="actions"><button class="primary" id="saveDestination">Adicionar destino</button></div>
+<div class="actions"><button class="primary" id="saveDestination">Adicionar destino</button><button type="button" id="cancelDestinationEdit" hidden>Cancelar edição</button></div>
 <p id="destinationAdminMessage" role="status"></p>
 </form>
 <ul id="destinationList"></ul>
@@ -238,6 +238,7 @@ let photo = '', cameraRevision = 0, photoRevision = 0;
 let usersPage = 0, usersRevision = 0;
 let adminView = new URLSearchParams(window.location.search).get('area') === 'administracao';
 let destinationRevision = 0;
+let editingDestination = null;
 let photoLoading = false, saving = false, authRevision = 0, searchTimer;
 let uploadedPhoto;
 const objectUrls = new Set();
@@ -617,11 +618,52 @@ async function loadDestinations() {
     const list = byId('destinationList');
     list.replaceChildren(...data.map(item => {
       const row = document.createElement('li');
-      row.textContent = item.nome;
+      const name = document.createElement('span');
+      name.textContent = item.nome;
+      const actions = document.createElement('div');
+      actions.className = 'actions';
+      addButton(actions, 'Editar', () => {
+        editingDestination = item.id;
+        byId('destinationName').value = item.nome;
+        byId('saveDestination').textContent = 'Salvar alteração';
+        byId('cancelDestinationEdit').hidden = false;
+        byId('destinationAdminMessage').textContent = '';
+        byId('destinationName').focus();
+      }).setAttribute('aria-label', 'Editar ' + item.nome);
+      const remove = addButton(actions, 'Excluir', async () => {
+        if (!window.confirm('Excluir “' + item.nome + '” da lista de destinos?')) return;
+        const current = authRevision;
+        remove.disabled = true;
+        try {
+          const {data,error} = await client.rpc('guarda_excluir_destino', {p_id:item.id});
+          if (current !== authRevision || profile !== 'administrador') return;
+          if (error || !data) {
+            byId('destinationAdminMessage').textContent = 'Não foi possível excluir o destino. Atualize a lista e tente novamente.';
+            return;
+          }
+          if (editingDestination === item.id) resetDestinationEditor();
+          byId('destinationAdminMessage').textContent = 'Destino excluído.';
+          await loadDestinations();
+        } finally {
+          remove.disabled = false;
+        }
+      });
+      remove.setAttribute('aria-label', 'Excluir ' + item.nome);
+      row.append(name,actions);
       return row;
     }));
   }
 }
+function resetDestinationEditor() {
+  editingDestination = null;
+  byId('destinationForm').reset();
+  byId('saveDestination').textContent = 'Adicionar destino';
+  byId('cancelDestinationEdit').hidden = true;
+}
+byId('cancelDestinationEdit').onclick = () => {
+  resetDestinationEditor();
+  byId('destinationAdminMessage').textContent = '';
+};
 byId('destinationForm').onsubmit = async event => {
   event.preventDefault();
   if (profile !== 'administrador') return;
@@ -630,15 +672,18 @@ byId('destinationForm').onsubmit = async event => {
   const button = byId('saveDestination');
   const message = byId('destinationAdminMessage');
   button.disabled = true;
+  const editing = editingDestination;
   try {
-    const {error} = await client.rpc('guarda_cadastrar_destino', {p_nome:field.value.trim()});
+    const parameters = {p_nome:field.value.trim()};
+    if (editing) parameters.p_id = editing;
+    const {data,error} = await client.rpc(editing ? 'guarda_editar_destino' : 'guarda_cadastrar_destino', parameters);
     if (revision !== authRevision) return;
-    if (error) {
-      message.textContent = error.code === '23505' ? 'Esse destino já está cadastrado.' : 'Não foi possível cadastrar o destino.';
+    if (error || !data) {
+      message.textContent = error?.code === '23505' ? 'Esse destino já está cadastrado.' : 'Não foi possível salvar o destino.';
       return;
     }
-    field.value = '';
-    message.textContent = 'Destino cadastrado.';
+    if (editing === editingDestination) resetDestinationEditor();
+    message.textContent = editing ? 'Destino atualizado.' : 'Destino cadastrado.';
     await loadDestinations();
   } finally {
     button.disabled = false;
@@ -656,6 +701,7 @@ byId('search').oninput = () => {
 };
 
 function showLogin(message) {
+  document.title = 'Sistema de Controle de Acesso | 10º BPM';
   byId('changePassword').hidden = true;
   byId('loginLinks').hidden = false;
   if (byId('accessRequestForm').hidden) byId('loginForm').hidden = false;
@@ -680,7 +726,7 @@ async function useSession(nextSession) {
   destinationRevision++;
   byId('destination').replaceChildren(new Option('Selecione um destino', ''));
   byId('destinationList').replaceChildren();
-  byId('destinationName').value = '';
+  resetDestinationEditor();
   byId('destinationMessage').textContent = '';
   byId('destinationAdminMessage').textContent = '';
   byId('adminView').hidden = true;
@@ -742,6 +788,15 @@ async function useSession(nextSession) {
   document.body.classList.remove('login-page');
   byId('systemHeader').hidden = false;
   byId('app').hidden = false;
+  showArea();
+  const operator = await client.rpc('guarda_definir_meu_nome', {p_nome:null});
+  if (revision !== authRevision) return;
+  operatorName = operator.data || undefined;
+  showOperatorControls();
+  refreshLists();
+}
+
+function showArea() {
   const canAdminister = profile === 'administrador';
   if (adminView && !canAdminister) {
     const url = new URL(window.location.href);
@@ -756,17 +811,25 @@ async function useSession(nextSession) {
   byId('returnToEntries').hidden = !adminView;
   byId('requestsSection').hidden = !adminView;
   byId('adminUsers').hidden = !adminView;
-  if (adminView) {
-    document.title = 'Administração | 10º BPM';
-    refreshLists();
-    return;
-  }
-  const operator = await client.rpc('guarda_definir_meu_nome', {p_nome:null});
-  if (revision !== authRevision) return;
-  operatorName = operator.data || undefined;
-  showOperatorControls();
+  document.title = adminView ? 'Administração | 10º BPM' : 'Sistema de Controle de Acesso | 10º BPM';
+}
+function changeArea(event) {
+  if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || !profile) return;
+  event.preventDefault();
+  window.history.pushState(null, '', event.currentTarget.href);
+  syncArea();
+  window.scrollTo(0, 0);
+}
+function syncArea() {
+  adminView = new URLSearchParams(window.location.search).get('area') === 'administracao';
+  if (!profile) return;
+  if (adminView) stopCamera();
+  showArea();
   refreshLists();
 }
+byId('adminMenu').onclick = changeArea;
+byId('returnToEntries').onclick = changeArea;
+window.addEventListener('popstate', syncArea);
 
 async function loadRequests() {
   const revision = authRevision;
