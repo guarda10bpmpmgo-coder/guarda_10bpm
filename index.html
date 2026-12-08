@@ -90,8 +90,8 @@ body:not(.login-page){background:#edf2f8;color:#172945}
 #adminUsers dialog label,#changePassword label{margin-top:.7rem}
 #temporaryValue{font-family:ui-monospace,monospace}
 #entry select{font:inherit;color:#172945;background:#fff;border:1px solid #a3b6ce;border-radius:7px;min-height:42px;padding:.6rem;width:100%}
-#destinationMessage,#destinationAdminMessage{margin-top:.45rem;color:#405674}
-#destinationMessage:empty,#destinationAdminMessage:empty{display:none}
+#destinationMessage,#destinationAdminMessage,#reasonMessage,#reasonAdminMessage{margin-top:.45rem;color:#405674}
+#destinationMessage:empty,#destinationAdminMessage:empty,#reasonMessage:empty,#reasonAdminMessage:empty{display:none}
 #visitorMatches{padding:0;margin:0}
 #visitorMatches li{background:white;padding:.65rem .8rem;border:1px solid #d7e2f0;border-radius:8px;margin-bottom:.4rem}
 #visitorChoice{display:flex;align-items:center;justify-content:space-between;gap:.6rem;flex-wrap:wrap}
@@ -142,7 +142,7 @@ body:not(.login-page){background:#edf2f8;color:#172945}
 <div id="app" hidden style="display:grid;gap:1rem">
 <section><div class="actions admin-nav" style="margin:0;align-items:center"><strong id="profile"></strong><a id="adminMenu" href="?area=administracao" hidden>Administração</a><a id="returnToEntries" href="./" hidden>Voltar aos registros</a><button id="refresh">Atualizar</button><button id="signOut">Sair da conta</button></div><p id="listMessage" role="status"></p></section>
 <div id="adminView" class="app-view" hidden>
-<section><h2>Administração</h2><nav class="actions admin-nav" aria-label="Ferramentas administrativas"><a href="#requestsSection">Solicitações</a><a href="#adminUsers">Usuários</a><a href="#adminDestinations">Destinos</a></nav></section>
+<section><h2>Administração</h2><nav class="actions admin-nav" aria-label="Ferramentas administrativas"><a href="#requestsSection">Solicitações</a><a href="#adminUsers">Usuários</a><a href="#adminDestinations">Destinos</a><a href="#adminReasons">Motivos</a></nav></section>
 <section id="requestsSection" hidden><h2>Solicitações de acesso</h2><ul id="requests"></ul><p id="requestsMessage" role="status"></p></section>
 <section id="adminUsers" hidden>
 <h2>Administrador · Usuários</h2>
@@ -161,6 +161,14 @@ body:not(.login-page){background:#edf2f8;color:#172945}
 <p id="destinationAdminMessage" role="status"></p>
 </form>
 <ul id="destinationList"></ul>
+</section>
+<section id="adminReasons"><h2>Motivos de visita</h2>
+<form id="reasonForm">
+<label>Nome do motivo <input id="reasonName" minlength="2" maxlength="160" required></label>
+<div class="actions"><button class="primary" id="saveReason">Adicionar motivo</button><button type="button" id="cancelReasonEdit" hidden>Cancelar edição</button></div>
+<p id="reasonAdminMessage" role="status"></p>
+</form>
+<ul id="reasonList"></ul>
 </section>
 </div>
 <div id="entryView" class="app-view" hidden>
@@ -190,7 +198,8 @@ body:not(.login-page){background:#edf2f8;color:#172945}
 <fieldset class="entry-group">
 <legend>Dados da visita</legend>
 <div class="entry-fields entry-stack">
-<label>Motivo da visita <input id="reason" required maxlength="160"></label>
+<label>Motivo da visita <select id="reason" required><option value="">Selecione um motivo</option></select></label>
+<p id="reasonMessage" role="status"></p>
 <label>Setor ou pessoa de destino (opcional) <select id="destination"><option value="">Selecione um destino</option></select></label>
 <p id="destinationMessage" role="status"></p>
 </div>
@@ -246,9 +255,7 @@ let client, session, profile, stream, operatorName;
 let photo = '', cameraRevision = 0, photoRevision = 0;
 let usersPage = 0, usersRevision = 0;
 let adminView = new URLSearchParams(window.location.search).get('area') === 'administracao';
-let destinationRevision = 0;
 let selectedVisitor = null, visitorRevision = 0, visitorTimer;
-let editingDestination = null;
 let photoLoading = false, saving = false, authRevision = 0, searchTimer;
 let uploadedPhoto;
 const objectUrls = new Set();
@@ -430,17 +437,16 @@ form.onsubmit = async event => {
       uploadedPhoto = {data:selectedPhoto, path};
     }
     const visit = {
-      p_motivo:reason,
+      p_motivo_id:reason,
       p_destino_id:destination || null,
       p_foto_caminho:selectedPhoto ? uploadedPhoto.path : null,
       p_veiculo:vehicle || null,
       p_placa:normalizedPlate || null
     };
-    const {error} = returningVisitor
-      ? await client.rpc('guarda_registrar_retorno', {...visit,p_visita_id:returningVisitor.visita_id})
-      : await client.rpc('guarda_registrar_entrada_v4', {
-        ...visit, p_nome:name, p_tipo_documento:docType, p_documento:normalizedDocument, p_telefone:phone || null
-      });
+    const identification = returningVisitor ? {p_visita_id:returningVisitor.visita_id} : {
+      p_nome:name, p_tipo_documento:docType, p_documento:normalizedDocument, p_telefone:phone || null
+    };
+    const {error} = await client.rpc('guarda_registrar_entrada_catalogo', {...visit,...identification});
     if (currentAuth !== authRevision) return;
     if (error?.code === '23505') return tell('Já existe uma entrada em aberto para esse documento.', true);
     if (error) return tell('Não foi possível registrar a entrada. Confira os campos e tente novamente.', true);
@@ -646,7 +652,8 @@ async function loadList(id) {
   renderList(id,data);
 }
 function refreshLists() {
-  loadDestinations();
+  destinationCatalog.load();
+  reasonCatalog.load();
   if (profile === 'administrador' && adminView) {
     loadRequests();
     loadUsers();
@@ -667,97 +674,112 @@ byId('phone').onpaste = event => {
   field.setRangeText(text.replace(/\D/g, ''), field.selectionStart, field.selectionEnd, 'end');
   field.value = field.value.slice(0, 11);
 };
-async function loadDestinations() {
-  if (!profile) return;
-  const revision = ++destinationRevision;
-  const {data,error} = await client.rpc('guarda_listar_destinos');
-  if (revision !== destinationRevision || !profile) return;
-  if (error) {
-    byId(adminView ? 'destinationAdminMessage' : 'destinationMessage').textContent =
-      'Não foi possível carregar os destinos. Clique em Atualizar para tentar novamente.';
-    return;
-  }
-  byId('destinationMessage').textContent = '';
-  const select = byId('destination');
-  const selected = select.value;
-  const placeholder = new Option('Selecione um destino', '');
-  select.replaceChildren(placeholder, ...data.map(item => new Option(item.nome,item.id)));
-  if (data.some(item => item.id === selected)) select.value = selected;
-  if (adminView) {
-    const list = byId('destinationList');
-    list.replaceChildren(...data.map(item => {
-      const row = document.createElement('li');
-      const name = document.createElement('span');
-      name.textContent = item.nome;
-      const actions = document.createElement('div');
-      actions.className = 'actions';
-      addButton(actions, 'Editar', () => {
-        editingDestination = item.id;
-        byId('destinationName').value = item.nome;
-        byId('saveDestination').textContent = 'Salvar alteração';
-        byId('cancelDestinationEdit').hidden = false;
-        byId('destinationAdminMessage').textContent = '';
-        byId('destinationName').focus();
-      }).setAttribute('aria-label', 'Editar ' + item.nome);
-      const remove = addButton(actions, 'Excluir', async () => {
-        if (!window.confirm('Excluir “' + item.nome + '” da lista de destinos?')) return;
-        const current = authRevision;
-        remove.disabled = true;
-        try {
-          const {data,error} = await client.rpc('guarda_excluir_destino', {p_id:item.id});
-          if (current !== authRevision || profile !== 'administrador') return;
-          if (error || !data) {
-            byId('destinationAdminMessage').textContent = 'Não foi possível excluir o destino. Atualize a lista e tente novamente.';
-            return;
-          }
-          if (editingDestination === item.id) resetDestinationEditor();
-          byId('destinationAdminMessage').textContent = 'Destino excluído.';
-          await loadDestinations();
-        } finally {
-          remove.disabled = false;
-        }
-      });
-      remove.setAttribute('aria-label', 'Excluir ' + item.nome);
-      row.append(name,actions);
-      return row;
-    }));
-  }
-}
-function resetDestinationEditor() {
-  editingDestination = null;
-  byId('destinationForm').reset();
-  byId('saveDestination').textContent = 'Adicionar destino';
-  byId('cancelDestinationEdit').hidden = true;
-}
-byId('cancelDestinationEdit').onclick = () => {
-  resetDestinationEditor();
-  byId('destinationAdminMessage').textContent = '';
-};
-byId('destinationForm').onsubmit = async event => {
-  event.preventDefault();
-  if (profile !== 'administrador') return;
-  const revision = authRevision;
-  const field = byId('destinationName');
-  const button = byId('saveDestination');
-  const message = byId('destinationAdminMessage');
-  button.disabled = true;
-  const editing = editingDestination;
-  try {
-    const parameters = {p_nome:field.value.trim()};
-    if (editing) parameters.p_id = editing;
-    const {data,error} = await client.rpc(editing ? 'guarda_editar_destino' : 'guarda_cadastrar_destino', parameters);
-    if (revision !== authRevision) return;
-    if (error || !data) {
-      message.textContent = error?.code === '23505' ? 'Esse destino já está cadastrado.' : 'Não foi possível salvar o destino.';
+function createCatalog(field, suffix, noun) {
+  let revisionId = 0;
+  let editingId = null;
+  async function load() {
+    if (!profile) return;
+    const revision = ++revisionId;
+    const {data,error} = await client.rpc('guarda_listar_' + noun + 's');
+    if (revision !== revisionId || !profile) return;
+    if (error) {
+      byId(adminView ? field + 'AdminMessage' : field + 'Message').textContent =
+        'Não foi possível carregar ' + noun + 's. Clique em Atualizar para tentar novamente.';
       return;
     }
-    if (editing === editingDestination) resetDestinationEditor();
-    message.textContent = editing ? 'Destino atualizado.' : 'Destino cadastrado.';
-    await loadDestinations();
-  } finally {
-    button.disabled = false;
+    byId(field + 'Message').textContent = '';
+    const select = byId(field);
+    const selected = select.value;
+    const placeholder = new Option('Selecione um ' + noun, '');
+    select.replaceChildren(placeholder, ...data.map(item => new Option(item.nome,item.id)));
+    if (data.some(item => item.id === selected)) select.value = selected;
+    if (adminView) {
+      const list = byId(field + 'List');
+      list.replaceChildren(...data.map(item => {
+        const row = document.createElement('li');
+        const name = document.createElement('span');
+        name.textContent = item.nome;
+        const actions = document.createElement('div');
+        actions.className = 'actions';
+        addButton(actions, 'Editar', () => {
+          editingId = item.id;
+          byId(field + 'Name').value = item.nome;
+          byId('save' + suffix).textContent = 'Salvar alteração';
+          byId('cancel' + suffix + 'Edit').hidden = false;
+          byId(field + 'AdminMessage').textContent = '';
+          byId(field + 'Name').focus();
+        }).setAttribute('aria-label', 'Editar ' + item.nome);
+        const remove = addButton(actions, 'Excluir', async () => {
+          if (!window.confirm('Excluir “' + item.nome + '” da lista de ' + noun + 's?')) return;
+          const current = authRevision;
+          remove.disabled = true;
+          try {
+            const {data,error} = await client.rpc('guarda_excluir_' + noun, {p_id:item.id});
+            if (current !== authRevision || profile !== 'administrador') return;
+            if (error || !data) {
+              byId(field + 'AdminMessage').textContent = 'Não foi possível excluir o ' + noun + '. Atualize a lista e tente novamente.';
+              return;
+            }
+            if (editingId === item.id) resetEditor();
+            byId(field + 'AdminMessage').textContent = 'Item excluído.';
+            await load();
+          } finally {
+            remove.disabled = false;
+          }
+        });
+        remove.setAttribute('aria-label', 'Excluir ' + item.nome);
+        row.append(name,actions);
+        return row;
+      }));
+    }
   }
-};
+  function resetEditor() {
+    editingId = null;
+    byId(field + 'Form').reset();
+    byId('save' + suffix).textContent = 'Adicionar ' + noun;
+    byId('cancel' + suffix + 'Edit').hidden = true;
+  }
+  byId('cancel' + suffix + 'Edit').onclick = () => {
+    resetEditor();
+    byId(field + 'AdminMessage').textContent = '';
+  };
+  byId(field + 'Form').onsubmit = async event => {
+    event.preventDefault();
+    if (profile !== 'administrador') return;
+    const revision = authRevision;
+    const field = byId(field + 'Name');
+    const button = byId('save' + suffix);
+    const message = byId(field + 'AdminMessage');
+    button.disabled = true;
+    const editing = editingId;
+    try {
+      const parameters = {p_nome:field.value.trim()};
+      if (editing) parameters.p_id = editing;
+      const {data,error} = await client.rpc(editing ? 'guarda_editar_' + noun : 'guarda_cadastrar_' + noun, parameters);
+      if (revision !== authRevision) return;
+      if (error || !data) {
+        message.textContent = error?.code === '23505' ? 'Esse ' + noun + ' já está cadastrado.' : 'Não foi possível salvar o ' + noun + '.';
+        return;
+      }
+      if (editing === editingId) resetEditor();
+      message.textContent = editing ? 'Alteração salva.' : 'Cadastro salvo.';
+      await load();
+    } finally {
+      button.disabled = false;
+    }
+  };
+  function clear() {
+    revisionId++;
+    byId(field).replaceChildren(new Option('Selecione um ' + noun, ''));
+    byId(field + 'List').replaceChildren();
+    resetEditor();
+    byId(field + 'Message').textContent = '';
+    byId(field + 'AdminMessage').textContent = '';
+  }
+  return {load, clear};
+}
+const destinationCatalog = createCatalog('destination','Destination','destino');
+const reasonCatalog = createCatalog('reason','Reason','motivo');
 byId('refresh').onclick = () => {
   byId('listMessage').textContent = '';
   refreshLists();
@@ -792,12 +814,8 @@ async function useSession(nextSession) {
   profile = undefined;
   usersPage = 0;
   usersRevision++;
-  destinationRevision++;
-  byId('destination').replaceChildren(new Option('Selecione um destino', ''));
-  byId('destinationList').replaceChildren();
-  resetDestinationEditor();
-  byId('destinationMessage').textContent = '';
-  byId('destinationAdminMessage').textContent = '';
+  destinationCatalog.clear();
+  reasonCatalog.clear();
   byId('adminView').hidden = true;
   byId('entryView').hidden = true;
   byId('adminMenu').hidden = true;
