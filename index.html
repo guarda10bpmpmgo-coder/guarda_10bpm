@@ -89,6 +89,9 @@ body:not(.login-page){background:#edf2f8;color:#172945}
 #adminUsers dialog::backdrop{background:#10244188}
 #adminUsers dialog label,#changePassword label{margin-top:.7rem}
 #temporaryValue{font-family:ui-monospace,monospace}
+#entry select{font:inherit;color:#172945;background:#fff;border:1px solid #a3b6ce;border-radius:7px;min-height:42px;padding:.6rem;width:100%}
+#destinationMessage,#destinationAdminMessage{margin-top:.45rem;color:#405674}
+#destinationMessage:empty,#destinationAdminMessage:empty{display:none}
 .app-view{display:grid;gap:1rem}
 .admin-nav a{display:inline-flex;align-items:center;min-height:40px;padding:.5rem .8rem;border-radius:8px;background:#174a7e;color:white;font-weight:650;text-decoration:none}
 .admin-nav a:hover{background:#123b66}
@@ -135,7 +138,7 @@ body:not(.login-page){background:#edf2f8;color:#172945}
 <div id="app" hidden style="display:grid;gap:1rem">
 <section><div class="actions admin-nav" style="margin:0;align-items:center"><strong id="profile"></strong><a id="adminMenu" href="?area=administracao" hidden>Administração</a><a id="returnToEntries" href="./" hidden>Voltar aos registros</a><button id="refresh">Atualizar</button><button id="signOut">Sair da conta</button></div><p id="listMessage" role="status"></p></section>
 <div id="adminView" class="app-view" hidden>
-<section><h2>Administração</h2><nav class="actions admin-nav" aria-label="Ferramentas administrativas"><a href="#requestsSection">Solicitações</a><a href="#adminUsers">Usuários</a></nav></section>
+<section><h2>Administração</h2><nav class="actions admin-nav" aria-label="Ferramentas administrativas"><a href="#requestsSection">Solicitações</a><a href="#adminUsers">Usuários</a><a href="#adminDestinations">Destinos</a></nav></section>
 <section id="requestsSection" hidden><h2>Solicitações de acesso</h2><ul id="requests"></ul><p id="requestsMessage" role="status"></p></section>
 <section id="adminUsers" hidden>
 <h2>Administrador · Usuários</h2>
@@ -146,6 +149,14 @@ body:not(.login-page){background:#edf2f8;color:#172945}
 <label>Senha gerada <input id="temporaryValue" readonly></label>
 <div class="actions"><button type="button" id="closeTemporary">Fechar</button></div>
 </dialog>
+</section>
+<section id="adminDestinations"><h2>Destinos</h2>
+<form id="destinationForm">
+<label>Nome do destino <input id="destinationName" minlength="2" maxlength="100" required></label>
+<div class="actions"><button class="primary" id="saveDestination">Adicionar destino</button></div>
+<p id="destinationAdminMessage" role="status"></p>
+</form>
+<ul id="destinationList"></ul>
 </section>
 </div>
 <div id="entryView" class="app-view" hidden>
@@ -162,15 +173,17 @@ body:not(.login-page){background:#edf2f8;color:#172945}
 <legend>Identificação do visitante</legend>
 <div class="entry-fields">
 <label class="entry-full">Nome completo <input id="name" required maxlength="120" autocomplete="off"></label>
-<label>Documento de identificação <input id="document" required maxlength="50" placeholder="Tipo e número" autocomplete="off"></label>
-<label>Telefone (opcional) <input id="phone" type="tel" maxlength="25" placeholder="(00) 00000-0000" autocomplete="off"></label>
+<label>Tipo de documento <select id="documentType" required><option value="">Selecione</option><option>RG</option><option>CPF</option></select></label>
+<label>Número do documento <input id="document" required maxlength="25" placeholder="Número do RG ou CPF" autocomplete="off"></label>
+<label>Telefone (opcional) <input id="phone" type="tel" inputmode="numeric" maxlength="11" pattern="[0-9]{11}" placeholder="DDD + 9 dígitos" autocomplete="off"></label>
 </div>
 </fieldset>
 <fieldset class="entry-group">
 <legend>Dados da visita</legend>
 <div class="entry-fields entry-stack">
 <label>Motivo da visita <input id="reason" required maxlength="160"></label>
-<label>Setor ou pessoa de destino (opcional) <input id="destination" maxlength="100"></label>
+<label>Setor ou pessoa de destino (opcional) <select id="destination"><option value="">Selecione um destino</option></select></label>
+<p id="destinationMessage" role="status"></p>
 </div>
 </fieldset>
 <fieldset class="entry-group">
@@ -224,6 +237,7 @@ let client, session, profile, stream, operatorName;
 let photo = '', cameraRevision = 0, photoRevision = 0;
 let usersPage = 0, usersRevision = 0;
 let adminView = new URLSearchParams(window.location.search).get('area') === 'administracao';
+let destinationRevision = 0;
 let photoLoading = false, saving = false, authRevision = 0, searchTimer;
 let uploadedPhoto;
 const objectUrls = new Set();
@@ -369,12 +383,16 @@ window.addEventListener('pagehide', stopCamera);
 form.onsubmit = async event => {
   event.preventDefault();
   if (submit.disabled) return;
-  const [name, doc, reason, destination, phone, vehicle, plate] =
-    ['name','document','reason','destination','phone','vehicle','plate']
+  const [name, doc, docType, reason, destination, phone, vehicle, plate] =
+    ['name','document','documentType','reason','destination','phone','vehicle','plate']
     .map(field => byId(field).value.trim());
-  if (!name || !doc || !reason) return tell('Preencha nome, documento e motivo.', true);
-  if (phone && (!/^[0-9+(). -]+$/.test(phone) || !/^\d{8,15}$/.test(phone.replace(/\D/g, '')))) {
-    return tell('Informe um telefone com 8 a 15 dígitos ou deixe o campo em branco.', true);
+  if (!name || !doc || !docType || !reason) return tell('Preencha nome, tipo e número do documento e motivo.', true);
+  const normalizedDocument = doc.toUpperCase().replace(/[.\s/-]/g, '');
+  if (docType === 'CPF' ? !/^\d{11}$/.test(normalizedDocument) : !/^[A-Z0-9]{3,25}$/.test(normalizedDocument)) {
+    return tell('Confira o número do ' + docType + '.', true);
+  }
+  if (phone && !/^\d{11}$/.test(phone)) {
+    return tell('Informe os 11 dígitos do telefone, incluindo o DDD, ou deixe em branco.', true);
   }
   const normalizedPlate = plate.toUpperCase().replace(/[\s-]/g, '');
   if (plate && !/^[A-Z0-9]{4,12}$/.test(normalizedPlate)) {
@@ -396,8 +414,9 @@ form.onsubmit = async event => {
       if (currentAuth !== authRevision) return;
       uploadedPhoto = {data:selectedPhoto, path};
     }
-    const {error} = await client.rpc('guarda_registrar_entrada_v3', {
-      p_nome:name, p_documento:doc, p_motivo:reason, p_destino:destination,
+    const {error} = await client.rpc('guarda_registrar_entrada_v4', {
+      p_nome:name, p_tipo_documento:docType, p_documento:normalizedDocument, p_motivo:reason,
+      p_destino_id:destination || null,
       p_foto_caminho:selectedPhoto ? uploadedPhoto.path : null,
       p_telefone:phone || null,
       p_veiculo:vehicle || null,
@@ -557,6 +576,7 @@ async function loadList(id) {
   renderList(id,data);
 }
 function refreshLists() {
+  loadDestinations();
   if (profile === 'administrador' && adminView) {
     loadRequests();
     loadUsers();
@@ -565,6 +585,65 @@ function refreshLists() {
   loadList('inside');
   loadList('history');
 }
+byId('phone').oninput = event => {
+  const field = event.currentTarget;
+  field.value = field.value.replace(/\D/g, '').slice(0, 11);
+};
+byId('phone').onpaste = event => {
+  const text = event.clipboardData?.getData('text');
+  if (!text) return;
+  event.preventDefault();
+  const field = event.currentTarget;
+  field.setRangeText(text.replace(/\D/g, ''), field.selectionStart, field.selectionEnd, 'end');
+  field.value = field.value.slice(0, 11);
+};
+async function loadDestinations() {
+  if (!profile) return;
+  const revision = ++destinationRevision;
+  const {data,error} = await client.rpc('guarda_listar_destinos');
+  if (revision !== destinationRevision || !profile) return;
+  if (error) {
+    byId(adminView ? 'destinationAdminMessage' : 'destinationMessage').textContent =
+      'Não foi possível carregar os destinos. Clique em Atualizar para tentar novamente.';
+    return;
+  }
+  byId('destinationMessage').textContent = '';
+  const select = byId('destination');
+  const selected = select.value;
+  const placeholder = new Option('Selecione um destino', '');
+  select.replaceChildren(placeholder, ...data.map(item => new Option(item.nome,item.id)));
+  if (data.some(item => item.id === selected)) select.value = selected;
+  if (adminView) {
+    const list = byId('destinationList');
+    list.replaceChildren(...data.map(item => {
+      const row = document.createElement('li');
+      row.textContent = item.nome;
+      return row;
+    }));
+  }
+}
+byId('destinationForm').onsubmit = async event => {
+  event.preventDefault();
+  if (profile !== 'administrador') return;
+  const revision = authRevision;
+  const field = byId('destinationName');
+  const button = byId('saveDestination');
+  const message = byId('destinationAdminMessage');
+  button.disabled = true;
+  try {
+    const {error} = await client.rpc('guarda_cadastrar_destino', {p_nome:field.value.trim()});
+    if (revision !== authRevision) return;
+    if (error) {
+      message.textContent = error.code === '23505' ? 'Esse destino já está cadastrado.' : 'Não foi possível cadastrar o destino.';
+      return;
+    }
+    field.value = '';
+    message.textContent = 'Destino cadastrado.';
+    await loadDestinations();
+  } finally {
+    button.disabled = false;
+  }
+};
 byId('refresh').onclick = () => {
   byId('listMessage').textContent = '';
   refreshLists();
@@ -598,6 +677,12 @@ async function useSession(nextSession) {
   profile = undefined;
   usersPage = 0;
   usersRevision++;
+  destinationRevision++;
+  byId('destination').replaceChildren(new Option('Selecione um destino', ''));
+  byId('destinationList').replaceChildren();
+  byId('destinationName').value = '';
+  byId('destinationMessage').textContent = '';
+  byId('destinationAdminMessage').textContent = '';
   byId('adminView').hidden = true;
   byId('entryView').hidden = true;
   byId('adminMenu').hidden = true;
