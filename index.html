@@ -89,6 +89,9 @@ body:not(.login-page){background:#edf2f8;color:#172945}
 #adminUsers dialog::backdrop{background:#10244188}
 #adminUsers dialog label,#changePassword label{margin-top:.7rem}
 #temporaryValue{font-family:ui-monospace,monospace}
+.app-view{display:grid;gap:1rem}
+.admin-nav a{display:inline-flex;align-items:center;min-height:40px;padding:.5rem .8rem;border-radius:8px;background:#174a7e;color:white;font-weight:650;text-decoration:none}
+.admin-nav a:hover{background:#123b66}
 </style>
 <body class="login-page">
 <header id="systemHeader" hidden>
@@ -130,13 +133,9 @@ body:not(.login-page){background:#edf2f8;color:#172945}
 </div>
 </div></section>
 <div id="app" hidden style="display:grid;gap:1rem">
-<section><div class="actions" style="margin:0;align-items:center"><strong id="profile"></strong><button id="refresh">Atualizar registros</button><button id="signOut">Sair da conta</button></div><p id="listMessage" role="status"></p></section>
-<section id="operatorSection" hidden><h2>Identificação do operador</h2>
-<p>Informe seu nome completo para identificar os seus lançamentos no histórico.</p>
-<form id="operatorForm">
-<label>Nome completo <input id="operatorName" maxlength="120" autocomplete="name" required></label>
-<div class="actions"><button class="primary" id="saveOperator">Salvar nome</button></div>
-<p id="operatorMessage" role="status"></p></form></section>
+<section><div class="actions admin-nav" style="margin:0;align-items:center"><strong id="profile"></strong><a id="adminMenu" href="?area=administracao" hidden>Administração</a><a id="returnToEntries" href="./" hidden>Voltar aos registros</a><button id="refresh">Atualizar</button><button id="signOut">Sair da conta</button></div><p id="listMessage" role="status"></p></section>
+<div id="adminView" class="app-view" hidden>
+<section><h2>Administração</h2><nav class="actions admin-nav" aria-label="Ferramentas administrativas"><a href="#requestsSection">Solicitações</a><a href="#adminUsers">Usuários</a></nav></section>
 <section id="requestsSection" hidden><h2>Solicitações de acesso</h2><ul id="requests"></ul><p id="requestsMessage" role="status"></p></section>
 <section id="adminUsers" hidden>
 <h2>Administrador · Usuários</h2>
@@ -148,6 +147,14 @@ body:not(.login-page){background:#edf2f8;color:#172945}
 <div class="actions"><button type="button" id="closeTemporary">Fechar</button></div>
 </dialog>
 </section>
+</div>
+<div id="entryView" class="app-view" hidden>
+<section id="operatorSection" hidden><h2>Identificação do operador</h2>
+<p>Informe seu nome completo para identificar os seus lançamentos no histórico.</p>
+<form id="operatorForm">
+<label>Nome completo <input id="operatorName" maxlength="120" autocomplete="name" required></label>
+<div class="actions"><button class="primary" id="saveOperator">Salvar nome</button></div>
+<p id="operatorMessage" role="status"></p></form></section>
 <section id="entrySection" hidden>
 <h2>Registrar entrada</h2>
 <form id="entry">
@@ -199,7 +206,7 @@ body:not(.login-page){background:#edf2f8;color:#172945}
 </form></section>
 <section><h2>Pessoas na unidade <span id="count"></span></h2><ul id="inside"></ul><div class="actions" id="insidePages"></div></section>
 <section><h2>Histórico de saídas</h2><label><span id="searchLabel">Buscar por nome</span> <input id="search" type="search"></label><ul id="history"></ul><div class="actions" id="historyPages"></div></section>
-</div></main>
+</div></div></main>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.87.1/dist/umd/supabase.js"></script>
 <script>
 'use strict';
@@ -216,6 +223,7 @@ const statuses = {inside:{page:0, revision:0}, history:{page:0, revision:0}};
 let client, session, profile, stream, operatorName;
 let photo = '', cameraRevision = 0, photoRevision = 0;
 let usersPage = 0, usersRevision = 0;
+let adminView = new URLSearchParams(window.location.search).get('area') === 'administracao';
 let photoLoading = false, saving = false, authRevision = 0, searchTimer;
 let uploadedPhoto;
 const objectUrls = new Set();
@@ -549,12 +557,13 @@ async function loadList(id) {
   renderList(id,data);
 }
 function refreshLists() {
-  loadList('inside');
-  loadList('history');
-  if (profile === 'administrador') {
+  if (profile === 'administrador' && adminView) {
     loadRequests();
     loadUsers();
+    return;
   }
+  loadList('inside');
+  loadList('history');
 }
 byId('refresh').onclick = () => {
   byId('listMessage').textContent = '';
@@ -589,6 +598,10 @@ async function useSession(nextSession) {
   profile = undefined;
   usersPage = 0;
   usersRevision++;
+  byId('adminView').hidden = true;
+  byId('entryView').hidden = true;
+  byId('adminMenu').hidden = true;
+  byId('returnToEntries').hidden = true;
   byId('adminUsers').hidden = true;
   byId('usersList').replaceChildren();
   byId('usersPages').replaceChildren();
@@ -644,8 +657,25 @@ async function useSession(nextSession) {
   document.body.classList.remove('login-page');
   byId('systemHeader').hidden = false;
   byId('app').hidden = false;
-  byId('requestsSection').hidden = profile !== 'administrador';
-  byId('adminUsers').hidden = profile !== 'administrador';
+  const canAdminister = profile === 'administrador';
+  if (adminView && !canAdminister) {
+    const url = new URL(window.location.href);
+    url.searchParams.delete('area');
+    url.hash = '';
+    window.history.replaceState(null, '', url);
+    adminView = false;
+  }
+  byId('adminView').hidden = !adminView;
+  byId('entryView').hidden = adminView;
+  byId('adminMenu').hidden = !canAdminister || adminView;
+  byId('returnToEntries').hidden = !adminView;
+  byId('requestsSection').hidden = !adminView;
+  byId('adminUsers').hidden = !adminView;
+  if (adminView) {
+    document.title = 'Administração | 10º BPM';
+    refreshLists();
+    return;
+  }
   const operator = await client.rpc('guarda_definir_meu_nome', {p_nome:null});
   if (revision !== authRevision) return;
   operatorName = operator.data || undefined;
@@ -732,6 +762,21 @@ async function loadUsers() {
           loadUsers();
         } else byId('usersMessage').textContent = result.erro || 'Não foi possível gerar uma senha.';
       });
+      if (user.cpf_final && user.perfil && user.perfil !== 'administrador' && user.situacao === 'Ativo') {
+        const promote = addButton(actions,'Tornar administrador', async () => {
+          if (!window.confirm('Tornar ' + user.nome + ' administrador? Essa conta poderá aprovar, redefinir e excluir usuários.')) return;
+          const current = authRevision;
+          promote.disabled = true;
+          try {
+            const {data,error} = await client.rpc('guarda_promover_administrador', {p_id:user.id});
+            if (current !== authRevision || profile !== 'administrador') return;
+            if (!error && data) await loadUsers();
+            else byId('usersMessage').textContent = 'Não foi possível promover esta conta. Confira se ela está ativa e aprovada.';
+          } finally {
+            promote.disabled = false;
+          }
+        });
+      }
       addButton(actions,'Excluir usuário', async () => {
         if (!window.confirm('Excluir o acesso de ' + user.nome + '? Os registros anteriores serão preservados.')) return;
         const current = authRevision;
