@@ -106,6 +106,22 @@ body:not(.login-page){background:#edf2f8;color:#172945}
 .has-people #count{background:#f7d56a;color:#493500}
 #inside .presence-card{border:1px solid #e6be57;border-left:4px solid #c79116;border-radius:10px;padding:.85rem 1rem;background:#fff2bf;margin:.55rem 0}
 .visit-note{white-space:pre-wrap}
+#history .history-card{display:block;border:1px solid #cfdbe9;border-radius:12px;background:#fff;overflow:hidden;padding:0;margin:.65rem 0}
+.history-identity{background:#183a66;color:#fff;padding:.65rem .85rem}
+.history-identity p{color:#e3edf9;font-size:.875rem}
+.history-content{padding:.65rem .85rem}
+.history-movement{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:.55rem}
+.history-event{padding:.45rem .65rem;border-top:3px solid;border-radius:6px;background:#eaf3ff;color:#173f72;border-color:#245b9e}
+.history-event.departure{background:#fff4ce;color:#604300;border-color:#b17c0e}
+.history-event time{display:block;font-weight:650}
+.history-event p,.history-fields{font-size:.875rem}
+.history-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr));gap:.3rem .8rem;margin:.55rem 0}
+.history-fields dt{color:#49617d}
+.history-fields dd{margin:0;font-weight:600}
+.history-content .visit-note{padding:.45rem .65rem;border-radius:6px;background:#f1f5fa}
+.history-actions{display:flex;align-items:center;flex-wrap:wrap;gap:.5rem;padding:.45rem .85rem;border-top:1px solid #e1e9f3}
+.history-actions:empty{display:none}
+.history-actions .remove-visit{margin-left:auto;color:#8b2f35;border-color:#c0cfe0}
 .app-view{display:grid;gap:1rem}
 .admin-nav a{display:inline-flex;align-items:center;min-height:40px;padding:.5rem .8rem;border-radius:8px;background:#174a7e;color:white;font-weight:650;text-decoration:none}
 .admin-nav a:hover{background:#123b66}
@@ -575,6 +591,72 @@ function clearList(id) {
   return list;
 }
 
+function renderHistoryDetails(item, row) {
+  const identity = document.createElement('div');
+  identity.className = 'history-identity';
+  const name = document.createElement('strong');
+  name.textContent = row.nome;
+  identity.append(name);
+  if (row.documento) {
+    const documentNumber = document.createElement('p');
+    documentNumber.textContent = row.documento;
+    identity.append(documentNumber);
+  }
+
+  const content = document.createElement('div');
+  content.className = 'history-content';
+  const movement = document.createElement('div');
+  movement.className = 'history-movement';
+  for (const [label, timestamp, operator, className] of [
+    ['Entrada', row.entrada_em, row.entrada_operador, 'arrival'],
+    ['Saída', row.saida_em, row.saida_operador, 'departure']
+  ]) {
+    if (!timestamp) continue;
+    const event = document.createElement('div');
+    event.className = 'history-event ' + className;
+    const title = document.createElement('strong');
+    title.textContent = label;
+    const time = document.createElement('time');
+    time.dateTime = timestamp;
+    time.textContent = dateFormat.format(new Date(timestamp));
+    const registeredBy = document.createElement('p');
+    registeredBy.textContent = operator ? 'Registrada por ' + operator : 'Operador não identificado';
+    event.append(title, time, registeredBy);
+    movement.append(event);
+  }
+  content.append(movement);
+
+  const fields = document.createElement('dl');
+  fields.className = 'history-fields';
+  for (const [label, value] of [
+    ['Motivo', row.motivo], ['Destino', row.destino], ['Telefone', row.telefone],
+    ['Veículo', row.veiculo], ['Placa', row.placa]
+  ]) {
+    if (!value) continue;
+    const field = document.createElement('div');
+    const title = document.createElement('dt');
+    title.textContent = label;
+    const data = document.createElement('dd');
+    data.textContent = value;
+    field.append(title, data);
+    fields.append(field);
+  }
+  if (fields.children.length) content.append(fields);
+  if (row.observacoes) {
+    const note = document.createElement('p');
+    note.className = 'visit-note';
+    const title = document.createElement('strong');
+    title.textContent = 'Observações';
+    note.append(title, ' · ' + row.observacoes);
+    content.append(note);
+  }
+  const actions = document.createElement('div');
+  actions.className = 'history-actions';
+  item.className = 'history-card';
+  item.append(identity, content, actions);
+  return actions;
+}
+
 function renderList(id, rows) {
   const list = clearList(id);
   if (!rows.length) {
@@ -584,40 +666,45 @@ function renderList(id, rows) {
   }
   for (const row of rows) {
     const item = document.createElement('li');
-    if (id === 'inside') item.className = 'presence-card';
-    const details = document.createElement('div');
-    const name = document.createElement('strong');
-    name.textContent = row.nome;
-    details.append(name);
-    const lines = [
-      [row.documento,row.motivo,row.destino].filter(Boolean).join(' · '),
-      'Entrada ' + dateFormat.format(new Date(row.entrada_em))
-    ];
-    lines.push('Entrada registrada por ' + (row.entrada_operador || 'Operador não identificado'));
-    if (row.saida_em) {
-      lines.push('Saída ' + dateFormat.format(new Date(row.saida_em)));
-      lines.push('Saída registrada por ' + (row.saida_operador || 'Operador não identificado'));
+    let actions = item;
+    if (id === 'history') {
+      actions = renderHistoryDetails(item, row);
+    } else {
+      item.className = 'presence-card';
+      const details = document.createElement('div');
+      const name = document.createElement('strong');
+      name.textContent = row.nome;
+      details.append(name);
+      const lines = [
+        [row.documento,row.motivo,row.destino].filter(Boolean).join(' · '),
+        'Entrada ' + dateFormat.format(new Date(row.entrada_em))
+      ];
+      lines.push('Entrada registrada por ' + (row.entrada_operador || 'Operador não identificado'));
+      if (row.saida_em) {
+        lines.push('Saída ' + dateFormat.format(new Date(row.saida_em)));
+        lines.push('Saída registrada por ' + (row.saida_operador || 'Operador não identificado'));
+      }
+      if (row.telefone) lines.push('Telefone ' + row.telefone);
+      if (row.veiculo || row.placa) {
+        lines.push([row.veiculo && 'Veículo ' + row.veiculo, row.placa && 'Placa ' + row.placa]
+          .filter(Boolean).join(' · '));
+      }
+      if (profile === 'guarda' && !row.foto_caminho) lines.push('Sem foto');
+      for (const line of lines) {
+        const paragraph = document.createElement('p');
+        paragraph.textContent = line;
+        details.append(paragraph);
+      }
+      if (row.observacoes) {
+        const note = document.createElement('p');
+        note.className = 'visit-note';
+        note.textContent = 'Observações: ' + row.observacoes;
+        details.append(note);
+      }
+      item.append(details);
     }
-    if (row.telefone) lines.push('Telefone ' + row.telefone);
-    if (row.veiculo || row.placa) {
-      lines.push([row.veiculo && 'Veículo ' + row.veiculo, row.placa && 'Placa ' + row.placa]
-        .filter(Boolean).join(' · '));
-    }
-    if (profile === 'guarda' && !row.foto_caminho) lines.push('Sem foto');
-    for (const line of lines) {
-      const paragraph = document.createElement('p');
-      paragraph.textContent = line;
-      details.append(paragraph);
-    }
-    if (row.observacoes) {
-      const note = document.createElement('p');
-      note.className = 'visit-note';
-      note.textContent = 'Observações: ' + row.observacoes;
-      details.append(note);
-    }
-    item.append(details);
     if (row.foto_caminho) {
-      const photoButton = addButton(item, 'Ver foto de ' + row.nome, async () => {
+      const photoButton = addButton(actions, id === 'history' ? 'Ver foto' : 'Ver foto de ' + row.nome, async () => {
         photoButton.disabled = true;
         try {
           const {data,error} = await client.storage.from('guarda-fotos').download(row.foto_caminho);
@@ -636,6 +723,7 @@ function renderList(id, rows) {
           photoButton.disabled = false;
         }
       });
+      photoButton.setAttribute('aria-label', 'Ver foto de ' + row.nome);
     }
     if (id === 'inside' && operatorName) {
       const button = addButton(item, 'Registrar saída', async () => {
@@ -654,7 +742,7 @@ function renderList(id, rows) {
       button.setAttribute('aria-label','Registrar saída de ' + row.nome);
     }
     if (profile === 'administrador') {
-      const button = addButton(item, 'Apagar registro', async () => {
+      const button = addButton(actions, 'Apagar registro', async () => {
         if (!window.confirm('Apagar o registro de ' + row.nome + '? Ele sairá das listas da portaria.')) return;
         button.disabled = true;
         const revision = authRevision;
@@ -668,6 +756,7 @@ function renderList(id, rows) {
           button.disabled = false;
         }
       });
+      if (id === 'history') button.classList.add('remove-visit');
       button.setAttribute('aria-label','Apagar registro de ' + row.nome);
     }
     list.append(item);
