@@ -125,7 +125,14 @@ body:not(.login-page){background:#edf2f8;color:#172945}
 .app-view{display:grid;gap:1rem}
 .admin-nav a{display:inline-flex;align-items:center;min-height:40px;padding:.5rem .8rem;border-radius:8px;background:#174a7e;color:white;font-weight:650;text-decoration:none}
 .admin-nav a:hover{background:#123b66}
-.session-menu{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:.65rem 1rem;padding:.8rem 1rem}
+.session-menu{padding:.55rem .8rem}
+.session-menu summary{display:flex;align-items:center;justify-content:space-between;gap:.5rem;list-style:none;cursor:pointer}
+.session-menu summary::-webkit-details-marker{display:none}
+.session-menu summary:focus-visible{outline:2px solid #245b9e;outline-offset:3px;border-radius:8px}
+.session-menu .menu-toggle{display:inline-flex;align-items:center;gap:.5rem;min-height:44px;padding:.45rem .75rem;border-radius:8px;background:#183a66;color:#fff;font-weight:650}
+.menu-toggle::after{content:"";width:.45em;height:.45em;border-right:2px solid;border-bottom:2px solid;transform:rotate(45deg);margin-top:-.2em}
+.session-menu details[open] .menu-toggle::after{transform:rotate(225deg);margin-top:.2em}
+.session-options{display:flex;flex-wrap:wrap;justify-content:space-between;gap:.6rem;margin-top:.55rem;padding-top:.6rem;border-top:1px solid #e1e9f3}
 .session-menu #profile{justify-self:start;padding:.3rem .65rem;border-radius:6px;background:#eaf2fc;color:#183a66;font-size:.875rem}
 .session-pages,.session-actions{display:flex;flex-wrap:wrap;gap:.5rem}
 .session-menu a,.session-menu button{display:flex;align-items:center;justify-content:center;min-height:44px;padding:.5rem .75rem;border:1px solid #cbdaec;border-radius:8px;font:inherit;font-size:.9rem;font-weight:650;text-align:center;text-decoration:none;line-height:1.25}
@@ -135,10 +142,10 @@ body:not(.login-page){background:#edf2f8;color:#172945}
 .session-menu #returnToEntries{background:#183a66;color:#fff;border-color:#183a66}
 .session-menu #returnToEntries:hover{background:#245486}
 .session-menu #signOut{color:#8b2f35}
-.session-menu #listMessage{grid-column:1/-1}
+.session-menu #listMessage{margin-top:.4rem}
 .session-menu #listMessage:empty{display:none}
 @media(max-width:800px){
-  .session-menu{grid-template-columns:minmax(0,1fr);gap:.6rem}
+  .session-options{display:grid;grid-template-columns:minmax(0,1fr)}
   .session-pages,.session-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr))}
 }
 </style>
@@ -184,16 +191,20 @@ body:not(.login-page){background:#edf2f8;color:#172945}
 </div></section>
 <div id="app" hidden style="display:grid;gap:1rem">
 <section class="session-menu" aria-label="Menu da Guarda">
-  <strong id="profile"></strong>
-  <nav class="session-pages" aria-label="Páginas do sistema">
-    <a id="returnToEntries" href="./" hidden>Voltar aos registros</a>
-    <a id="historyMenu" href="?area=historico" hidden>Histórico de saídas</a>
-    <a id="adminMenu" href="?area=administracao" hidden>Administração</a>
-  </nav>
-  <div class="session-actions">
-    <button id="refresh">Atualizar</button>
-    <button id="signOut">Sair da conta</button>
-  </div>
+  <details id="sessionMenu">
+    <summary><strong id="profile"></strong><span class="menu-toggle">Menu</span></summary>
+    <div class="session-options">
+      <nav class="session-pages" aria-label="Páginas do sistema">
+        <a id="returnToEntries" href="./" hidden>Voltar aos registros</a>
+        <a id="historyMenu" href="?area=historico" hidden>Histórico de saídas</a>
+        <a id="adminMenu" href="?area=administracao" hidden>Administração</a>
+      </nav>
+      <div class="session-actions">
+        <button id="refresh">Atualizar</button>
+        <button id="signOut">Sair da conta</button>
+      </div>
+    </div>
+  </details>
   <p id="listMessage" role="status"></p>
 </section>
 <div id="adminView" class="app-view" hidden>
@@ -999,6 +1010,7 @@ async function useSession(nextSession) {
   byId('adminView').hidden = true;
   byId('entryView').hidden = true;
   byId('historyView').hidden = true;
+  byId('sessionMenu').open = false;
   byId('historyMenu').hidden = true;
   byId('adminMenu').hidden = true;
   byId('returnToEntries').hidden = true;
@@ -1107,6 +1119,7 @@ function changeArea(event) {
 function syncArea() {
   area = new URLSearchParams(window.location.search).get('area');
   if (!profile) return;
+  byId('sessionMenu').open = false;
   if (area === 'administracao' || area === 'historico') stopCamera();
   showArea();
   refreshLists();
