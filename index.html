@@ -96,6 +96,16 @@ body:not(.login-page){background:#edf2f8;color:#172945}
 #visitorMatches li{background:white;padding:.65rem .8rem;border:1px solid #d7e2f0;border-radius:8px;margin-bottom:.4rem}
 #visitorChoice{display:flex;align-items:center;justify-content:space-between;gap:.6rem;flex-wrap:wrap}
 #visitorSearchStatus:empty,#visitorMatches:empty{display:none}
+#sessionLoading{width:min(100%,24rem);text-align:center;color:#405674}
+#observations{width:100%;min-height:84px;resize:vertical;padding:.65rem .7rem;border:1px solid #a3b6ce;border-radius:7px;font:inherit;color:#172945}
+#insideSection{border-left:4px solid #a3b6ce}
+#insideSection.has-people{background:#fffbec;border-color:#e3bd55;border-left-color:#c79116}
+#insideHeading{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.65rem;margin-bottom:.65rem}
+#insideHeading h2{margin:0}
+#count{border-radius:999px;padding:.3rem .65rem;background:#e8eef6;color:#284767;font-weight:700;font-size:.86rem}
+.has-people #count{background:#f7d56a;color:#493500}
+#inside .presence-card{border:1px solid #e6be57;border-left:4px solid #c79116;border-radius:10px;padding:.85rem 1rem;background:#fff2bf;margin:.55rem 0}
+.visit-note{white-space:pre-wrap}
 .app-view{display:grid;gap:1rem}
 .admin-nav a{display:inline-flex;align-items:center;min-height:40px;padding:.5rem .8rem;border-radius:8px;background:#174a7e;color:white;font-weight:650;text-decoration:none}
 .admin-nav a:hover{background:#123b66}
@@ -107,7 +117,8 @@ body:not(.login-page){background:#edf2f8;color:#172945}
 <div><p>10º BPM · Batalhão Alvorada</p><h1>Controle de entrada e saída</h1></div>
 </div></header>
 <main>
-<section id="login">
+<section id="sessionLoading" role="status">Verificando sessão…</section>
+<section id="login" hidden>
 <div class="login-brand">
 <img src="./brasao-10bpm.png" alt="Brasão do 10º Batalhão da Polícia Militar">
 <p>10º BPM · Batalhão Alvorada</p>
@@ -172,6 +183,7 @@ body:not(.login-page){background:#edf2f8;color:#172945}
 </section>
 </div>
 <div id="entryView" class="app-view" hidden>
+<section id="insideSection"><div id="insideHeading"><h2>Pessoas na unidade</h2><span id="count" role="status">Consultando…</span></div><ul id="inside"></ul><div class="actions" id="insidePages"></div></section>
 <section id="operatorSection" hidden><h2>Identificação do operador</h2>
 <p>Informe seu nome completo para identificar os seus lançamentos no histórico.</p>
 <form id="operatorForm">
@@ -202,6 +214,7 @@ body:not(.login-page){background:#edf2f8;color:#172945}
 <p id="reasonMessage" role="status"></p>
 <label>Setor ou pessoa de destino (opcional) <select id="destination"><option value="">Selecione um destino</option></select></label>
 <p id="destinationMessage" role="status"></p>
+<label>Observações (opcional) <textarea id="observations" maxlength="500" rows="3"></textarea></label>
 </div>
 </fieldset>
 <fieldset class="entry-group">
@@ -235,7 +248,6 @@ body:not(.login-page){background:#edf2f8;color:#172945}
 <button class="primary" id="submit" disabled>Registrar entrada</button>
 </div>
 </form></section>
-<section><h2>Pessoas na unidade <span id="count"></span></h2><ul id="inside"></ul><div class="actions" id="insidePages"></div></section>
 <section><h2>Histórico de saídas</h2><label><span id="searchLabel">Buscar por nome</span> <input id="search" type="search"></label><ul id="history"></ul><div class="actions" id="historyPages"></div></section>
 </div></div></main>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.87.1/dist/umd/supabase.js"></script>
@@ -424,6 +436,7 @@ form.onsubmit = async event => {
   updateSubmit();
   const currentAuth = authRevision;
   const selectedPhoto = photo;
+  const observations = byId('observations').value.trim();
   const userId = session.user.id;
   tell('Registrando entrada…');
   try {
@@ -441,12 +454,13 @@ form.onsubmit = async event => {
       p_destino_id:destination || null,
       p_foto_caminho:selectedPhoto ? uploadedPhoto.path : null,
       p_veiculo:vehicle || null,
-      p_placa:normalizedPlate || null
+      p_placa:normalizedPlate || null,
+      p_observacoes:observations || null
     };
     const identification = returningVisitor ? {p_visita_id:returningVisitor.visita_id} : {
       p_nome:name, p_tipo_documento:docType, p_documento:normalizedDocument, p_telefone:phone || null
     };
-    const {error} = await client.rpc('guarda_registrar_entrada_catalogo', {...visit,...identification});
+    const {error} = await client.rpc('guarda_registrar_entrada_observacoes', {...visit,...identification});
     if (currentAuth !== authRevision) return;
     if (error?.code === '23505') return tell('Já existe uma entrada em aberto para esse documento.', true);
     if (error) return tell('Não foi possível registrar a entrada. Confira os campos e tente novamente.', true);
@@ -537,11 +551,12 @@ function renderList(id, rows) {
   const list = clearList(id);
   if (!rows.length) {
     const empty = document.createElement('li');
-    empty.textContent = 'Nenhum registro nesta página.';
+    empty.textContent = id === 'inside' && statuses.inside.page === 0 ? 'Nenhuma entrada em aberto.' : 'Nenhum registro nesta página.';
     list.append(empty);
   }
   for (const row of rows) {
     const item = document.createElement('li');
+    if (id === 'inside') item.className = 'presence-card';
     const details = document.createElement('div');
     const name = document.createElement('strong');
     name.textContent = row.nome;
@@ -565,6 +580,12 @@ function renderList(id, rows) {
       const paragraph = document.createElement('p');
       paragraph.textContent = line;
       details.append(paragraph);
+    }
+    if (row.observacoes) {
+      const note = document.createElement('p');
+      note.className = 'visit-note';
+      note.textContent = 'Observações: ' + row.observacoes;
+      details.append(note);
     }
     item.append(details);
     if (row.foto_caminho) {
@@ -639,11 +660,20 @@ async function loadList(id) {
   if (!profile) return;
   const state = statuses[id];
   const revision = ++state.revision;
-  const {data,error} = await client.rpc('guarda_listar_visitas_v4', {
-    p_abertas:id === 'inside', p_busca:id === 'history' ? byId('search').value : '',
-    p_pagina:state.page
-  });
+  const [{data,error}, total] = await Promise.all([
+    client.rpc('guarda_listar_visitas_v5', {
+      p_abertas:id === 'inside', p_busca:id === 'history' ? byId('search').value : '',
+      p_pagina:state.page
+    }),
+    id === 'inside' ? client.rpc('guarda_total_na_unidade') : null
+  ]);
   if (revision !== state.revision || !profile) return;
+  if (id === 'inside') {
+    const count = total?.error ? null : total?.data;
+    byId('insideSection').classList.toggle('has-people', count > 0 || (data?.length ?? 0) > 0);
+    byId('count').textContent = count == null ? 'Total indisponível' :
+      (count === 0 ? 'Ninguém na unidade' : count + (count === 1 ? ' pessoa na unidade' : ' pessoas na unidade'));
+  }
   if (error) {
     clearList(id);
     byId('listMessage').textContent = 'Não foi possível consultar os registros. Clique em Atualizar registros.';
@@ -792,6 +822,7 @@ byId('search').oninput = () => {
 };
 
 function showLogin(message) {
+  byId('sessionLoading').hidden = true;
   document.title = 'Sistema de Controle de Acesso | 10º BPM';
   byId('changePassword').hidden = true;
   byId('loginLinks').hidden = false;
@@ -838,12 +869,20 @@ async function useSession(nextSession) {
     statuses[id].revision++;
     clearList(id);
   }
+  byId('insideSection').classList.remove('has-people');
+  byId('count').textContent = 'Consultando…';
   byId('search').value = '';
   byId('listMessage').textContent = '';
   tell('');
   resetForm();
-  showLogin(nextSession ? 'Verificando permissões…' : '');
-  if (!nextSession) return;
+  if (!nextSession) {
+    showLogin('');
+    return;
+  }
+  byId('login').hidden = true;
+  byId('app').hidden = true;
+  byId('systemHeader').hidden = true;
+  byId('sessionLoading').hidden = false;
   const {data,error} = await client.rpc('guarda_meu_perfil');
   if (revision !== authRevision) return;
   const profileLabels = {guarda:'Guarda', consulta:'Consulta', administrador:'Administrador'};
@@ -852,6 +891,7 @@ async function useSession(nextSession) {
       const reset = await client.rpc('guarda_minha_redefinicao');
       if (revision !== authRevision) return;
       if (!reset.error && reset.data) {
+        showLogin('');
         byId('loginForm').hidden = true;
         byId('accessRequestForm').hidden = true;
         byId('loginLinks').hidden = true;
@@ -872,6 +912,7 @@ async function useSession(nextSession) {
   byId('profile').textContent = 'Perfil ' + profileLabels[profile];
   byId('searchLabel').textContent = profile === 'guarda' ? 'Buscar por nome ou documento' : 'Buscar por nome';
   byId('login').hidden = true;
+  byId('sessionLoading').hidden = true;
   document.body.classList.remove('login-page');
   byId('systemHeader').hidden = false;
   byId('app').hidden = false;
