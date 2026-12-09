@@ -151,7 +151,7 @@ body:not(.login-page){background:#edf2f8;color:#172945}
 </div>
 </div></section>
 <div id="app" hidden style="display:grid;gap:1rem">
-<section><div class="actions admin-nav" style="margin:0;align-items:center"><strong id="profile"></strong><a id="adminMenu" href="?area=administracao" hidden>Administração</a><a id="returnToEntries" href="./" hidden>Voltar aos registros</a><button id="refresh">Atualizar</button><button id="signOut">Sair da conta</button></div><p id="listMessage" role="status"></p></section>
+<section><div class="actions admin-nav" style="margin:0;align-items:center"><strong id="profile"></strong><a id="historyMenu" href="?area=historico" hidden>Histórico de saídas</a><a id="adminMenu" href="?area=administracao" hidden>Administração</a><a id="returnToEntries" href="./" hidden>Voltar aos registros</a><button id="refresh">Atualizar</button><button id="signOut">Sair da conta</button></div><p id="listMessage" role="status"></p></section>
 <div id="adminView" class="app-view" hidden>
 <section><h2>Administração</h2><nav class="actions admin-nav" aria-label="Ferramentas administrativas"><a href="#requestsSection">Solicitações</a><a href="#adminUsers">Usuários</a><a href="#adminDestinations">Destinos</a><a href="#adminReasons">Motivos</a></nav></section>
 <section id="requestsSection" hidden><h2>Solicitações de acesso</h2><ul id="requests"></ul><p id="requestsMessage" role="status"></p></section>
@@ -231,6 +231,7 @@ body:not(.login-page){background:#edf2f8;color:#172945}
 <div class="actions">
 <button type="button" id="openCamera">Usar câmera</button>
 <button type="button" id="capture" hidden>Tirar foto</button>
+<button type="button" id="switchCamera" hidden>Trocar câmera</button>
 <button type="button" id="closeCamera" hidden>Fechar câmera</button>
 <button type="button" id="remove" hidden>Remover foto</button>
 </div>
@@ -248,6 +249,8 @@ body:not(.login-page){background:#edf2f8;color:#172945}
 <button class="primary" id="submit" disabled>Registrar entrada</button>
 </div>
 </form></section>
+</div>
+<div id="historyView" class="app-view" hidden>
 <section><h2>Histórico de saídas</h2><label><span id="searchLabel">Buscar por nome</span> <input id="search" type="search"></label><ul id="history"></ul><div class="actions" id="historyPages"></div></section>
 </div></div></main>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.87.1/dist/umd/supabase.js"></script>
@@ -266,7 +269,7 @@ const statuses = {inside:{page:0, revision:0}, history:{page:0, revision:0}};
 let client, session, profile, stream, operatorName;
 let photo = '', cameraRevision = 0, photoRevision = 0;
 let usersPage = 0, usersRevision = 0;
-let adminView = new URLSearchParams(window.location.search).get('area') === 'administracao';
+let area = new URLSearchParams(window.location.search).get('area');
 let selectedVisitor = null, visitorRevision = 0, visitorTimer;
 let photoLoading = false, saving = false, authRevision = 0, searchTimer;
 let uploadedPhoto;
@@ -328,15 +331,18 @@ function stopCamera() {
   camera.srcObject = null;
   camera.hidden = true;
   byId('capture').hidden = true;
+  byId('switchCamera').hidden = true;
   byId('closeCamera').hidden = true;
+  byId('openCamera').hidden = false;
   byId('openCamera').disabled = false;
 }
 
-byId('openCamera').onclick = async () => {
-  const revision = ++cameraRevision;
+async function startCamera(video = {facingMode:{ideal:'environment'}}, previousVideo) {
+  stopCamera();
+  const revision = cameraRevision;
   byId('openCamera').disabled = true;
   try {
-    const incoming = await navigator.mediaDevices.getUserMedia({video:true,audio:false});
+    const incoming = await navigator.mediaDevices.getUserMedia({video,audio:false});
     if (revision !== cameraRevision) {
       incoming.getTracks().forEach(track => track.stop());
       return;
@@ -344,15 +350,37 @@ byId('openCamera').onclick = async () => {
     stream = incoming;
     camera.srcObject = stream;
     camera.hidden = false;
+    byId('openCamera').hidden = true;
     byId('capture').hidden = false;
     byId('closeCamera').hidden = false;
     tell('Posicione o visitante e clique em Tirar foto.');
+    const track = stream.getVideoTracks()[0];
+    const settings = track.getSettings();
+    const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+    if (revision !== cameraRevision) return;
+    const alternatives = devices.filter(device =>
+      device.kind === 'videoinput' && device.deviceId && device.deviceId !== settings.deviceId);
+    const nextFacing = settings.facingMode === 'environment' ? 'user' : 'environment';
+    const alternate = alternatives[0];
+    const nextVideo = settings.facingMode
+      ? {facingMode:{exact:nextFacing}}
+      : {deviceId:{exact:alternate?.deviceId}};
+    const currentVideo = settings.deviceId ? {deviceId:{exact:settings.deviceId}} : video;
+    byId('switchCamera').hidden = !alternate && devices.length > 0;
+    if (!settings.facingMode && !alternate) byId('switchCamera').hidden = true;
+    byId('switchCamera').onclick = () => startCamera(nextVideo, currentVideo);
   } catch {
     if (revision !== cameraRevision) return;
+    if (previousVideo) {
+      await startCamera(previousVideo);
+      if (stream) tell('Não foi possível trocar de câmera. A câmera anterior foi reaberta.');
+      return;
+    }
     stopCamera();
     tell('A câmera está indisponível. Você pode anexar uma foto.', true);
   }
-};
+}
+byId('openCamera').onclick = () => startCamera();
 byId('closeCamera').onclick = stopCamera;
 byId('capture').onclick = () => {
   if (!camera.videoWidth) return tell('Aguarde a imagem da câmera aparecer.', true);
@@ -682,15 +710,19 @@ async function loadList(id) {
   renderList(id,data);
 }
 function refreshLists() {
+  if (!profile) return;
+  if (area === 'historico') {
+    loadList('history');
+    return;
+  }
   destinationCatalog.load();
   reasonCatalog.load();
-  if (profile === 'administrador' && adminView) {
+  if (area === 'administracao') {
     loadRequests();
     loadUsers();
     return;
   }
   loadList('inside');
-  loadList('history');
 }
 byId('phone').oninput = event => {
   const field = event.currentTarget;
@@ -713,7 +745,7 @@ function createCatalog(field, suffix, noun) {
     const {data,error} = await client.rpc('guarda_listar_' + noun + 's');
     if (revision !== revisionId || !profile) return;
     if (error) {
-      byId(adminView ? field + 'AdminMessage' : field + 'Message').textContent =
+      byId(area === 'administracao' ? field + 'AdminMessage' : field + 'Message').textContent =
         'Não foi possível carregar ' + noun + 's. Clique em Atualizar para tentar novamente.';
       return;
     }
@@ -723,7 +755,7 @@ function createCatalog(field, suffix, noun) {
     const placeholder = new Option('Selecione um ' + noun, '');
     select.replaceChildren(placeholder, ...data.map(item => new Option(item.nome,item.id)));
     if (data.some(item => item.id === selected)) select.value = selected;
-    if (adminView) {
+    if (area === 'administracao') {
       const list = byId(field + 'List');
       list.replaceChildren(...data.map(item => {
         const row = document.createElement('li');
@@ -849,6 +881,8 @@ async function useSession(nextSession) {
   reasonCatalog.clear();
   byId('adminView').hidden = true;
   byId('entryView').hidden = true;
+  byId('historyView').hidden = true;
+  byId('historyMenu').hidden = true;
   byId('adminMenu').hidden = true;
   byId('returnToEntries').hidden = true;
   byId('adminUsers').hidden = true;
@@ -926,20 +960,25 @@ async function useSession(nextSession) {
 
 function showArea() {
   const canAdminister = profile === 'administrador';
-  if (adminView && !canAdminister) {
+  if (area === 'administracao' && !canAdminister) {
     const url = new URL(window.location.href);
     url.searchParams.delete('area');
     url.hash = '';
     window.history.replaceState(null, '', url);
-    adminView = false;
+    area = null;
   }
+  const adminView = area === 'administracao';
+  const historyView = area === 'historico';
   byId('adminView').hidden = !adminView;
-  byId('entryView').hidden = adminView;
+  byId('entryView').hidden = adminView || historyView;
+  byId('historyView').hidden = !historyView;
+  byId('historyMenu').hidden = historyView;
   byId('adminMenu').hidden = !canAdminister || adminView;
-  byId('returnToEntries').hidden = !adminView;
+  byId('returnToEntries').hidden = !adminView && !historyView;
   byId('requestsSection').hidden = !adminView;
   byId('adminUsers').hidden = !adminView;
-  document.title = adminView ? 'Administração | 10º BPM' : 'Sistema de Controle de Acesso | 10º BPM';
+  const title = adminView ? 'Administração' : historyView ? 'Histórico de saídas' : 'Sistema de Controle de Acesso';
+  document.title = title + ' | 10º BPM';
 }
 function changeArea(event) {
   if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || !profile) return;
@@ -949,13 +988,14 @@ function changeArea(event) {
   window.scrollTo(0, 0);
 }
 function syncArea() {
-  adminView = new URLSearchParams(window.location.search).get('area') === 'administracao';
+  area = new URLSearchParams(window.location.search).get('area');
   if (!profile) return;
-  if (adminView) stopCamera();
+  if (area === 'administracao' || area === 'historico') stopCamera();
   showArea();
   refreshLists();
 }
 byId('adminMenu').onclick = changeArea;
+byId('historyMenu').onclick = changeArea;
 byId('returnToEntries').onclick = changeArea;
 window.addEventListener('popstate', syncArea);
 
