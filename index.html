@@ -125,6 +125,22 @@ body:not(.login-page){background:#edf2f8;color:#172945}
 .app-view{display:grid;gap:1rem}
 .admin-nav a{display:inline-flex;align-items:center;min-height:40px;padding:.5rem .8rem;border-radius:8px;background:#174a7e;color:white;font-weight:650;text-decoration:none}
 .admin-nav a:hover{background:#123b66}
+.session-menu{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:.65rem 1rem;padding:.8rem 1rem}
+.session-menu #profile{justify-self:start;padding:.3rem .65rem;border-radius:6px;background:#eaf2fc;color:#183a66;font-size:.875rem}
+.session-pages,.session-actions{display:flex;flex-wrap:wrap;gap:.5rem}
+.session-menu a,.session-menu button{display:flex;align-items:center;justify-content:center;min-height:44px;padding:.5rem .75rem;border:1px solid #cbdaec;border-radius:8px;font:inherit;font-size:.9rem;font-weight:650;text-align:center;text-decoration:none;line-height:1.25}
+.session-menu a{background:#eaf2fc;color:#183a66}
+.session-menu a:hover,.session-menu button:hover{background:#dce9f9}
+.session-menu a:focus-visible,.session-menu button:focus-visible{outline:2px solid #245b9e;outline-offset:2px}
+.session-menu #returnToEntries{background:#183a66;color:#fff;border-color:#183a66}
+.session-menu #returnToEntries:hover{background:#245486}
+.session-menu #signOut{color:#8b2f35}
+.session-menu #listMessage{grid-column:1/-1}
+.session-menu #listMessage:empty{display:none}
+@media(max-width:800px){
+  .session-menu{grid-template-columns:minmax(0,1fr);gap:.6rem}
+  .session-pages,.session-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr))}
+}
 </style>
 <body class="login-page">
 <header id="systemHeader" hidden>
@@ -167,7 +183,19 @@ body:not(.login-page){background:#edf2f8;color:#172945}
 </div>
 </div></section>
 <div id="app" hidden style="display:grid;gap:1rem">
-<section><div class="actions admin-nav" style="margin:0;align-items:center"><strong id="profile"></strong><a id="historyMenu" href="?area=historico" hidden>Histórico de saídas</a><a id="adminMenu" href="?area=administracao" hidden>Administração</a><a id="returnToEntries" href="./" hidden>Voltar aos registros</a><button id="refresh">Atualizar</button><button id="signOut">Sair da conta</button></div><p id="listMessage" role="status"></p></section>
+<section class="session-menu" aria-label="Menu da Guarda">
+  <strong id="profile"></strong>
+  <nav class="session-pages" aria-label="Páginas do sistema">
+    <a id="returnToEntries" href="./" hidden>Voltar aos registros</a>
+    <a id="historyMenu" href="?area=historico" hidden>Histórico de saídas</a>
+    <a id="adminMenu" href="?area=administracao" hidden>Administração</a>
+  </nav>
+  <div class="session-actions">
+    <button id="refresh">Atualizar</button>
+    <button id="signOut">Sair da conta</button>
+  </div>
+  <p id="listMessage" role="status"></p>
+</section>
 <div id="adminView" class="app-view" hidden>
 <section><h2>Administração</h2><nav class="actions admin-nav" aria-label="Ferramentas administrativas"><a href="#requestsSection">Solicitações</a><a href="#adminUsers">Usuários</a><a href="#adminDestinations">Destinos</a><a href="#adminReasons">Motivos</a></nav></section>
 <section id="requestsSection" hidden><h2>Solicitações de acesso</h2><ul id="requests"></ul><p id="requestsMessage" role="status"></p></section>
